@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { pollOnce } from "../src/poller.js";
+import { bodyText } from "../src/processor.js";
 import { silentLogger } from "../src/types.js";
 import { makeMessage, memoryOpenStore } from "./helpers/memory.js";
 import { makeHarness } from "./helpers/harness.js";
@@ -150,6 +151,14 @@ describe("poll -> ledger -> agent turn -> reply", () => {
       clock += 31 * 60_000;
     }
     expect(await h.ledger.get(m.id)).toMatchObject({ state: "dropped", reason: "fetch-failed", attempts: 8 });
+  });
+});
+
+describe("bodyText", () => {
+  it("decodes an escaped entity once: &amp;lt; is the text &lt;, not a <", () => {
+    const body = (html_body: string) => bodyText(makeMessage({ text_body: null, html_body }));
+    expect(body("<p>&amp;lt;b&amp;gt; &amp;quot;x&amp;quot; &amp;#39;y&amp;#39; a&amp;nbsp;b</p>")).toBe("&lt;b&gt; &quot;x&quot; &#39;y&#39; a&nbsp;b");
+    expect(body("<p>Tom &amp; Ann &lt;3</p>")).toBe("Tom & Ann <3");
   });
 });
 

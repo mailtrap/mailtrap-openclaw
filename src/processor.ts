@@ -91,11 +91,11 @@ export function bodyText(m: InboundMessage): string {
       .replace(/<br\s*\/?>|<\/(p|div|li|tr)>/gi, "\n")
       .replace(/<[^>]+>/g, "")
       .replace(/&nbsp;/g, " ")
-      .replace(/&amp;/g, "&")
       .replace(/&lt;/g, "<")
       .replace(/&gt;/g, ">")
       .replace(/&#39;/g, "'")
       .replace(/&quot;/g, '"')
+      .replace(/&amp;/g, "&") // last, or `&amp;lt;` would be decoded twice
       .trim();
   }
   return "";
