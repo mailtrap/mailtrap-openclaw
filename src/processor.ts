@@ -14,6 +14,8 @@ export const MAX_SEND_ATTEMPTS = 8;
 export const MAX_AUTH_ATTEMPTS = 5;
 export const MAX_TURN_ATTEMPTS = 3;
 export const TURN_BACKOFF_MS = 60_000;
+/** Processing that throws outside the handled failures (a store error, a bug) is retried this many times, with backoff, then the item fails. */
+export const MAX_ERROR_ATTEMPTS = 5;
 /**
  * A dispatch that ran no turn (session busy, e.g. core restart recovery re-running the crashed turn) costs nothing,
  * so it has its own budget: retries every 60 s doubling up to 5 min, for at most 45 min from the first one, then `failed`.

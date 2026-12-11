@@ -1,6 +1,6 @@
 import type { Ledger } from "./ledger.js";
 import { pollOnce } from "./poller.js";
-import type { Processor } from "./processor.js";
+import { MAX_ERROR_ATTEMPTS, TURN_BACKOFF_MS, type Processor } from "./processor.js";
 import type { InboundApi, Logger } from "./types.js";
 
 export interface RuntimeDeps {
@@ -84,6 +84,27 @@ export class AccountRuntime {
     }
   }
 
+  /**
+   * Counts a throw from `process()`, so the item backs off and ends instead of being fetched again on
+   * every drain. An item already `sending` is left to `reconcile`: changing its state could lose or
+   * duplicate the reply.
+   */
+  private async recordItemError(id: string): Promise<void> {
+    try {
+      const item = await this.d.ledger.get(id);
+      if (!item || (item.state !== "queued" && item.state !== "processing")) return;
+      const errorAttempts = (item.errorAttempts ?? 0) + 1;
+      await this.d.ledger.update(
+        id,
+        errorAttempts >= MAX_ERROR_ATTEMPTS
+          ? { state: "failed", reason: "processing-error", errorAttempts }
+          : { errorAttempts, retryAt: (this.d.now ?? Date.now)() + TURN_BACKOFF_MS * 2 ** (errorAttempts - 1) }
+      );
+    } catch (err) {
+      this.d.log.error("mailtrap: could not record the item failure", { id, error: String(err) });
+    }
+  }
+
   /** Processes queued items serially; calls arriving meanwhile cause one more pass. */
   async drain(): Promise<void> {
     if (this.running) {
@@ -110,6 +131,7 @@ export class AccountRuntime {
               await this.d.processor.process(item.id, this.abort.signal);
             } catch (err) {
               this.d.log.error("mailtrap: item failed", { id: item.id, error: String(err) });
+              await this.recordItemError(item.id);
             }
           }
         } while (this.again && !this.stopped);

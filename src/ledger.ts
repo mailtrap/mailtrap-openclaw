@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { KeyedStore, OpenStore } from "./types.js";
 
 export const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
@@ -8,6 +9,7 @@ export const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
  *   queued -> processing -> sending -> done
  *                 \-> dropped (sender check failed, own mail, nothing to say)
  *   processing -> failed (session busy too long, agent turn failed, turn outcome timeout, unknown or interrupted, reply too large)
+ *   queued | processing -> failed (processing threw too many times)
  *   sending -> failed (reply refused permanently, or retries exhausted)
  * `sending` is written before `reply` is called; it is what crash recovery looks for.
  */
@@ -41,6 +43,8 @@ export interface LedgerItem {
   notRunSince?: number;
   /** Agent dispatches started for this item; written before each one, so a crash mid-turn is counted. */
   dispatchAttempts?: number;
+  /** Times processing threw unexpectedly (e.g. a store error); `attempts` counts only message fetches. */
+  errorAttempts?: number;
   retryAt?: number;
   sentMessageIds?: string[];
 }
@@ -144,13 +148,13 @@ export class Ledger {
   /** Links RFC Message-IDs and Mailtrap thread ids to a conversation key. */
   async linkConversation(conversationKey: string, refs: Array<string | null | undefined>): Promise<void> {
     for (const ref of refs) {
-      if (ref) await this.sessions.register(normalizeRef(ref), conversationKey);
+      if (ref?.trim()) await this.sessions.register(normalizeRef(ref), conversationKey);
     }
   }
 
   async findConversation(refs: Array<string | null | undefined>): Promise<string | undefined> {
     for (const ref of refs) {
-      if (!ref) continue;
+      if (!ref?.trim()) continue;
       const hit = await this.sessions.lookup(normalizeRef(ref));
       if (hit) return hit;
     }
@@ -158,8 +162,9 @@ export class Ledger {
   }
 }
 
+/** Store key of a reference. Message-IDs come from the sender at any length, and OpenClaw's store rejects keys over 512 bytes, so the key is a hash. */
 export function normalizeRef(ref: string): string {
-  return ref.trim();
+  return createHash("sha256").update(ref.trim()).digest("hex");
 }
 
 export function threadRef(threadId: string): string {

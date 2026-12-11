@@ -3,7 +3,7 @@ import { Ledger } from "../../src/ledger.js";
 import { Processor, type AgentTurnInput, type RunAgentTurn } from "../../src/processor.js";
 import { AccountRuntime } from "../../src/runtime.js";
 import type { Authenticator } from "../../src/sender-check.js";
-import { silentLogger } from "../../src/types.js";
+import { silentLogger, type Logger } from "../../src/types.js";
 import { FakeInbound, memoryOpenStore } from "./memory.js";
 
 export interface HarnessOptions {
@@ -18,6 +18,7 @@ export interface HarnessOptions {
   inbound?: ConstructorParameters<typeof Processor>[0]["inbound"];
   now?: () => number;
   outbound?: ConstructorParameters<typeof Processor>[0]["outbound"];
+  log?: Logger;
 }
 
 export function makeHarness(opts: HarnessOptions = {}) {
@@ -46,8 +47,8 @@ export function makeHarness(opts: HarnessOptions = {}) {
     inbound: opts.inbound,
     outbound: opts.outbound,
     now: opts.now,
-    log: silentLogger
+    log: opts.log ?? silentLogger
   });
-  const runtime = new AccountRuntime({ api, inboxId: 1001, ledger, processor, pollIntervalMs: 60_000, log: silentLogger });
+  const runtime = new AccountRuntime({ api, inboxId: 1001, ledger, processor, pollIntervalMs: 60_000, now: opts.now, log: opts.log ?? silentLogger });
   return { api, openStore, ledger, processor, runtime, turns, identity };
 }

@@ -1,14 +1,14 @@
 import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { httpStatus } from "../src/http-status.js";
 import { saveInboundMedia } from "../src/media-save.js";
 import { disconnectWebhook } from "../src/webhook-cli.js";
 import { createDkimAuthenticator } from "../src/dkim.js";
 import { makeKey, mockResolver, rawMessage, sign } from "./helpers/dkim.js";
-import { ATTACHMENT_ONLY_TEXT, MAX_AUTH_ATTEMPTS, MAX_TURN_ATTEMPTS, TURN_BACKOFF_MS, Processor, MAX_FETCH_ATTEMPTS } from "../src/processor.js";
-import { Ledger } from "../src/ledger.js";
+import { ATTACHMENT_ONLY_TEXT, MAX_AUTH_ATTEMPTS, MAX_ERROR_ATTEMPTS, MAX_TURN_ATTEMPTS, TURN_BACKOFF_MS, Processor, MAX_FETCH_ATTEMPTS } from "../src/processor.js";
+import { Ledger, normalizeRef } from "../src/ledger.js";
 import { AccountRuntime } from "../src/runtime.js";
 import { silentLogger } from "../src/types.js";
 import { makeMessage, memoryOpenStore, FakeInbound } from "./helpers/memory.js";
@@ -383,3 +383,138 @@ describe("rejected token on message fetch", () => {
   });
 });
 
+describe("an item whose processing throws", () => {
+  /** Wraps the session-link store: `check` runs before every lookup and write and may throw. */
+  function guardedSessions(check: (key: string) => void) {
+    const base = memoryOpenStore();
+    const open = (<T>(ns: string, o: { ttlMs?: number }) => {
+      const s = base<T>(ns, o);
+      if (!ns.startsWith("sessions-")) return s;
+      return {
+        lookup: async (k: string) => (check(k), s.lookup(k)),
+        register: async (k: string, v: T) => (check(k), s.register(k, v)),
+        registerIfAbsent: async (k: string, v: T) => (check(k), s.registerIfAbsent(k, v)),
+        delete: (k: string) => s.delete(k),
+        entries: () => s.entries()
+      };
+    }) as typeof base;
+    return Object.assign(open, { stores: base.stores });
+  }
+  /** OpenClaw's plugin store rejects an empty key and one over 512 bytes, on lookups too. */
+  const keyLimit = () =>
+    guardedSessions((key) => {
+      if (!key.trim()) throw new Error("plugin state key must not be empty");
+      if (Buffer.byteLength(key) > 512) throw new Error("plugin state key must be <= 512 bytes");
+    });
+  const gets = (h: ReturnType<typeof makeHarness>, id: string) => h.api.calls.filter((c) => c === `get:${id}`).length;
+
+  for (const [name, over] of [
+    ["a reference", { references: [`<${"r".repeat(600)}@example.test>`] }],
+    ["its own Message-ID", { rfc_message_id: `<${"m".repeat(600)}@example.test>` }]
+  ] as const) {
+    it(`answers a message once when ${name} is longer than a store key may be`, async () => {
+      const h = makeHarness({ openStore: keyLimit() });
+      const m = h.api.add(makeMessage(over as Partial<ReturnType<typeof makeMessage>>));
+      await h.ledger.enqueue(m.id, "poll");
+      await h.runtime.drain();
+      await h.runtime.drain();
+      expect(h.api.replies.map((r) => r.messageId)).toEqual([m.id]);
+      expect((await h.ledger.get(m.id))?.state).toBe("done");
+    });
+  }
+
+  // A blank reference has a valid hash, so the store would accept it: every message with one would share a conversation.
+  it("does not look up a blank reference", async () => {
+    const h = makeHarness();
+    await h.ledger.linkConversation("someone-else", ["<a@example.test>"]);
+    const links = [...h.openStore.stores.keys()].find((ns) => ns.startsWith("sessions-"))!;
+    await h.openStore(links, {}).register(normalizeRef(""), "someone-else");
+    const m = h.api.add(makeMessage({ in_reply_to: "  ", references: [" ", ""] }));
+    await h.ledger.enqueue(m.id, "poll");
+    await h.runtime.drain();
+    expect(h.api.replies.map((r) => r.messageId)).toEqual([m.id]);
+    expect((await h.ledger.get(m.id))?.conversationKey).toBe(m.id);
+  });
+
+  it("does not link a conversation to a blank Message-ID", async () => {
+    const linked: string[] = [];
+    const h = makeHarness({ openStore: guardedSessions((key) => void linked.push(key)) });
+    const m = h.api.add(makeMessage({ rfc_message_id: "  " }));
+    await h.ledger.enqueue(m.id, "poll");
+    await h.runtime.drain();
+    expect(h.api.replies.map((r) => r.messageId)).toEqual([m.id]);
+    expect(linked.length).toBeGreaterThan(0);
+    expect(linked).not.toContain(normalizeRef(""));
+  });
+
+  it("joins a follow-up whose reference is longer than a store key may be", async () => {
+    const h = makeHarness({ openStore: keyLimit() });
+    const longId = `<${"m".repeat(600)}@example.test>`;
+    const first = h.api.add(makeMessage({ rfc_message_id: longId }));
+    const follow = h.api.add(makeMessage({ references: [` ${longId} `] }));
+    await h.ledger.enqueue(first.id, "poll");
+    await h.ledger.enqueue(follow.id, "poll");
+    await h.runtime.drain();
+    expect((await h.ledger.get(follow.id))?.conversationKey).toBe(first.id);
+  });
+
+  it("retries with backoff, then ends as processing-error, without fetching on every drain", async () => {
+    let clock = T0;
+    const h = makeHarness({
+      now: () => clock,
+      openStore: guardedSessions(() => {
+        throw new Error("store unavailable");
+      })
+    });
+    const m = h.api.add(makeMessage());
+    await h.ledger.enqueue(m.id, "poll");
+    for (let i = 0; i < 4; i++) await h.runtime.drain(); // no time passed: backoff holds
+    expect(gets(h, m.id)).toBe(1);
+    expect(await h.ledger.get(m.id)).toMatchObject({ state: "queued", attempts: 0, errorAttempts: 1, retryAt: T0 + TURN_BACKOFF_MS });
+    clock += TURN_BACKOFF_MS;
+    await h.runtime.drain();
+    expect(await h.ledger.get(m.id)).toMatchObject({ state: "queued", errorAttempts: 2, retryAt: clock + 2 * TURN_BACKOFF_MS });
+    for (let i = 0; i < 20; i++) {
+      clock += 31 * 60_000;
+      await h.runtime.drain();
+    }
+    expect(await h.ledger.get(m.id)).toMatchObject({ state: "failed", reason: "processing-error", attempts: 0, errorAttempts: MAX_ERROR_ATTEMPTS });
+    expect(gets(h, m.id)).toBe(MAX_ERROR_ATTEMPTS);
+    expect(h.api.replies).toHaveLength(0);
+  });
+
+  it("leaves an item that is already sending to recovery when the throw comes after the reply call", async () => {
+    let clock = T0;
+    const h = makeHarness({ now: () => clock });
+    const m = h.api.add(makeMessage());
+    await h.ledger.enqueue(m.id, "poll");
+    const complete = vi.spyOn(h.processor, "complete").mockRejectedValueOnce(new Error("store write failed"));
+    await h.runtime.drain();
+    expect(complete).toHaveBeenCalledTimes(1);
+    const item = await h.ledger.get(m.id);
+    expect(item).toMatchObject({ state: "sending" });
+    expect(item?.errorAttempts).toBeUndefined();
+    expect(item?.retryAt).toBeUndefined();
+    clock += 1_000;
+    await h.runtime.drain();
+    expect((await h.ledger.get(m.id))?.state).toBe("done");
+    expect(h.api.replies).toHaveLength(1);
+  });
+
+  it("still runs the next item when one throws and its failure can't be recorded either", async () => {
+    const log = { ...silentLogger, error: vi.fn() };
+    const h = makeHarness({ log });
+    const bad = h.api.add(makeMessage());
+    const good = h.api.add(makeMessage());
+    await h.ledger.enqueue(bad.id, "poll");
+    await h.ledger.enqueue(good.id, "poll");
+    const update = h.ledger.update.bind(h.ledger);
+    h.ledger.update = async (id, patch) => {
+      if (id === bad.id) throw new Error("store write failed");
+      return update(id, patch);
+    };
+    await h.runtime.drain();
+    expect(h.api.replies.map((r) => r.messageId)).toEqual([good.id]);
+    expect(log.error).toHaveBeenCalledWith("mailtrap: could not record the item failure", expect.objectContaining({ id: bad.id }));
+  });
+});
