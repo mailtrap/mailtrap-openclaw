@@ -1,5 +1,5 @@
 import { realpath, readFile, stat } from "node:fs/promises";
-import { basename, relative, isAbsolute, sep } from "node:path";
+import { basename, join, relative, isAbsolute, sep } from "node:path";
 import type { InboundApi, InboundAttachment, InboundMessage, ReplyAttachment } from "./types.js";
 import type { PendingReply } from "./ledger.js";
 
@@ -96,8 +96,20 @@ export async function fetchAttachments(msg: InboundMessage, d: InboundAttachment
   return { media, notes };
 }
 
+/**
+ * Folders of OpenClaw's media directory that its image, music, video and speech tools save to.
+ * Compared with the installed OpenClaw in test/message-media.test.ts. The rest of the media
+ * directory holds files from elsewhere: `outbound` the copies OpenClaw makes of any local file a
+ * reply names, `inbound` what senders attached, `tool-file-transfer` files from paired devices.
+ */
+export const GENERATED_MEDIA_FOLDERS = ["tool-image-generation", "tool-music-generation", "tool-video-generation", "tool-speech-synthesis"] as const;
+
+export function generatedMediaRoots(mediaDir: string): string[] {
+  return GENERATED_MEDIA_FOLDERS.map((folder) => join(mediaDir, folder));
+}
+
 export interface OutboundDeps {
-  /** Directories that hold OpenClaw's own media output. Nothing outside them is ever attached. */
+  /** Directories that hold media OpenClaw generated. Nothing outside them is ever attached. */
   roots: string[];
   maxBytes: number;
 }
@@ -133,7 +145,7 @@ export function contentTypeFromFilename(name: string): string {
 
 /**
  * Outbound attachments: only files that resolve (symlinks
- * followed) into OpenClaw's media directory, never arbitrary local paths, and
+ * followed) into one of the `roots`, never arbitrary local paths, and
  * capped per file. Anything else is left off and named in the returned notes.
  */
 export async function loadOutboundAttachments(media: PendingReply["media"], d: OutboundDeps): Promise<{ attachments: ReplyAttachment[]; notes: string[] }> {
@@ -146,7 +158,7 @@ export async function loadOutboundAttachments(media: PendingReply["media"], d: O
     try {
       if (!isAbsolute(m.path)) throw new Error("not a local media path");
       const real = await realpath(m.path);
-      if (!roots.some((r) => inside(r, real))) throw new Error("outside the media directory");
+      if (!roots.some((r) => inside(r, real))) throw new Error("outside the allowed directories");
       // The same file can arrive twice (mediaUrls and mediaUrl, or a link to it): attach it once.
       if (seen.has(real)) continue;
       seen.add(real);

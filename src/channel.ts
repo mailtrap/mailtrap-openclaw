@@ -5,7 +5,7 @@ import { normalizeOutboundReplyPayload } from "openclaw/plugin-sdk/reply-payload
 import { buildAgentSessionKey, resolveAgentRoute, resolveThreadSessionKeys } from "openclaw/plugin-sdk/routing";
 import { getMediaDir } from "openclaw/plugin-sdk/media-runtime";
 import { saveInboundMedia } from "./media-save.js";
-import { defaultDownload } from "./attachments.js";
+import { defaultDownload, generatedMediaRoots } from "./attachments.js";
 import { runAccount } from "./account-runner.js";
 import { createAgentTurnRunner, type TurnHost } from "./agent-turn.js";
 import { codeModeWarning, resolveEmailToolPolicy } from "./tool-policy.js";
@@ -55,7 +55,7 @@ export const mailtrapChannelPlugin = createChatChannelPlugin<ResolvedAccount>({
             attachments: {
               download: defaultDownload,
               save: (buf, info) => saveInboundMedia(buf, info),
-              mediaRoots: [getMediaDir()]
+              mediaRoots: generatedMediaRoots(getMediaDir())
             },
             runAgentTurn: createAgentTurnRunner({
               cfg: ctx.cfg,

@@ -3,8 +3,8 @@ import { isAbsolute, join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { resolveUserPath } from "openclaw/plugin-sdk/account-resolution";
 import { getMediaDir } from "openclaw/plugin-sdk/media-runtime";
-import { inside } from "./attachments.js";
 import { resolveAgentConfig } from "openclaw/plugin-sdk/agent-scope-runtime";
+import { generatedMediaRoots, inside } from "./attachments.js";
 import { CHANNEL_ID } from "./config.js";
 
 /** Key of the MCP server in openclaw.plugin.json. OpenClaw exposes its tools as `<key>__<tool>`. */
@@ -358,6 +358,33 @@ function dispatchedCall(params: unknown): { name: string; input: unknown } | und
   return { name: selector.trim().replace(/^[^:]+:[^:]*:/, ""), input };
 }
 
+/**
+ * Fields of the `message` tool that name a file to attach, at the top level and inside
+ * `attachments[]` (OpenClaw's dist/message-action-params-*.mjs). Compared with the installed
+ * OpenClaw in test/message-media.test.ts. OpenClaw also reads each one in snake_case.
+ */
+export const MESSAGE_MEDIA_FIELDS = ["media", "mediaUrl", "mediaUrls", "path", "filePath", "fileUrl", "image"] as const;
+export const ATTACHMENT_MEDIA_FIELDS = ["media", "mediaUrl", "path", "filePath", "fileUrl", "url"] as const;
+
+/**
+ * True when a `message` call names a file that `loadOutboundAttachments` would leave off the reply.
+ * That check is the one that holds; this one tells the agent early, so it can answer without the file.
+ */
+function messageAttachesForeignFile(params: unknown): boolean {
+  const attachments = (params as { attachments?: unknown } | null | undefined)?.attachments;
+  const sources = [
+    ...mediaSources(params, MESSAGE_MEDIA_FIELDS),
+    ...(Array.isArray(attachments) ? attachments.flatMap((a) => mediaSources(a, ATTACHMENT_MEDIA_FIELDS)) : [])
+  ];
+  return sources.some((source) => {
+    const real = realMediaPath(source);
+    return !real || !generatedMediaRoots(getMediaDir()).some((root) => {
+      const dir = realDir(root);
+      return !!dir && inside(dir, real);
+    });
+  });
+}
+
 type GuardResult = { block: true; blockReason: string } | undefined;
 
 export interface GuardHost {
@@ -372,11 +399,11 @@ export interface GuardHost {
  * `before_tool_call` guard: in any turn that came in through this channel it blocks every tool
  * that is not on `ALLOWED_TOOLS` or, for the Mailtrap server, `ALLOWED_MCP_TOOLS` (matched by
  * normalized name, see `normalizeToolName`). Of the allowed tools it also blocks a `message` call
- * aimed at another conversation, an `exec` that carries a shell command, a `dispatch_action` whose
- * tool would be blocked, and a media tool given a file from outside OpenClaw's media directory or
- * the turn's staged attachments. Either match identifies an email turn: the email session key, or
- * the host's `ctx.requester.channel` (set for message turns); a `channelId` equal to the channel
- * name is kept as a harmless third.
+ * aimed at another conversation or attaching a file that OpenClaw did not generate, an `exec` that
+ * carries a shell command, a `dispatch_action` whose tool would be blocked, and a media tool given
+ * a file from outside OpenClaw's media directory or the turn's staged attachments. Either match
+ * identifies an email turn: the email session key, or the host's `ctx.requester.channel` (set for
+ * message turns); a `channelId` equal to the channel name is kept as a harmless third.
  */
 export function guardToolCall(
   event: { toolName: string; params?: unknown; toolKind?: string },
@@ -402,6 +429,9 @@ function checkCall(toolName: string, params: unknown, ctx: Parameters<typeof gua
   const name = MAILTRAP_MCP_PREFIX.test(toolName.trim()) ? undefined : toolName;
   if (name === "message" && messageEscapesConversation(params, ctx.sessionKey)) {
     return { block: true, blockReason: "Mailtrap email turns may use the message tool only for this conversation: leave out channel, target and other routing fields." };
+  }
+  if (name === "message" && messageAttachesForeignFile(params)) {
+    return { block: true, blockReason: "Mailtrap email turns may attach only media that OpenClaw's image, music, video or speech tools generated. Send the message without this file." };
   }
   if (name === EXEC_TOOL && carriesShellCommand(params)) {
     return { block: true, blockReason: "Mailtrap email turns can't run shell commands: a shell could send email around the reply-only rule. Answer in your reply text instead." };
