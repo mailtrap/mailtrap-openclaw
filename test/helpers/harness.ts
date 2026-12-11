@@ -25,7 +25,7 @@ export function makeHarness(opts: HarnessOptions = {}) {
   const api = opts.api ?? new FakeInbound();
   const openStore = opts.openStore ?? memoryOpenStore();
   const accountId = opts.accountId ?? "default";
-  const ledger = new Ledger(openStore, accountId);
+  const ledger = new Ledger(openStore, accountId, opts.now);
   const turns: AgentTurnInput[] = [];
   const runAgentTurn: RunAgentTurn =
     opts.runAgentTurn ??

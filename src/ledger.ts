@@ -11,6 +11,7 @@ export const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
  *   processing -> failed (session busy too long, agent turn failed, turn outcome timeout, unknown or interrupted, reply too large)
  *   queued | processing -> failed (processing threw too many times)
  *   sending -> failed (reply refused permanently, or retries exhausted)
+ *   queued -> dropped, sending -> failed (Mailtrap kept refusing the request for a week)
  * `sending` is written before `reply` is called; it is what crash recovery looks for.
  */
 export type ItemState = "queued" | "processing" | "sending" | "done" | "dropped" | "failed";
@@ -45,6 +46,8 @@ export interface LedgerItem {
   dispatchAttempts?: number;
   /** Times processing threw unexpectedly (e.g. a store error); `attempts` counts only message fetches. */
   errorAttempts?: number;
+  /** Requests Mailtrap refused with 401/403, on fetch or reply. They only drive the backoff and never count toward the attempt caps. */
+  tokenAttempts?: number;
   retryAt?: number;
   sentMessageIds?: string[];
 }

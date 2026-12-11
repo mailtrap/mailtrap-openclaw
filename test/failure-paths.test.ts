@@ -351,7 +351,7 @@ describe("reply send failures", () => {
       };
       await pollOnce(h.api, 1001, h.ledger);
       await h.runtime.drain();
-      expect(await h.ledger.get(m.id)).toMatchObject({ state: "sending", sendAttempts: 1 });
+      expect(await h.ledger.get(m.id)).toMatchObject({ state: "sending", sendAttempts: 0, tokenAttempts: 1 });
       h.api.replyImpl = undefined;
       clock += 61_000;
       await h.runtime.drain();
@@ -373,7 +373,7 @@ describe("rejected token on message fetch", () => {
         throw Object.assign(new Error("unauthorized"), { cause: { status: statusCode } });
       };
       await h.runtime.drain();
-      expect(await h.ledger.get(m.id)).toMatchObject({ state: "queued", attempts: 1 });
+      expect(await h.ledger.get(m.id)).toMatchObject({ state: "queued", attempts: 0, tokenAttempts: 1 });
       h.api.getMessageImpl = undefined;
       clock += 61_000;
       await h.runtime.drain();
@@ -516,5 +516,112 @@ describe("an item whose processing throws", () => {
     await h.runtime.drain();
     expect(h.api.replies.map((r) => r.messageId)).toEqual([good.id]);
     expect(log.error).toHaveBeenCalledWith("mailtrap: could not record the item failure", expect.objectContaining({ id: bad.id }));
+  });
+});
+
+describe("a request Mailtrap refuses (401/403) does not use up the retry budget", () => {
+  const HALF_HOUR = 30 * 60_000;
+  const DAY = 24 * 60 * 60_000;
+
+  async function setup(side: "fetch" | "reply") {
+    let clock = T0;
+    const log = { ...silentLogger, warn: vi.fn() };
+    const h = makeHarness({ now: () => clock, log });
+    const m = h.api.add(makeMessage());
+    await h.ledger.enqueue(m.id, "webhook");
+    const fail = (err: Error | undefined) => {
+      const impl = err
+        ? async () => {
+            throw err;
+          }
+        : undefined;
+      if (side === "fetch") h.api.getMessageImpl = impl;
+      else h.api.replyImpl = impl;
+    };
+    const drainFor = async (ms: number) => {
+      for (const end = clock + ms; clock < end; clock += HALF_HOUR) await h.runtime.drain();
+    };
+    const requests = () => h.api.calls.filter((c) => c === `${side === "fetch" ? "get" : "reply"}:${m.id}`).length;
+    return { h, log, fail, drainFor, requests, item: () => h.ledger.get(m.id) };
+  }
+
+  for (const side of ["fetch", "reply"] as const) {
+    const live = side === "fetch" ? "queued" : "sending";
+    const ended = side === "fetch" ? "dropped" : "failed";
+    const counter = side === "fetch" ? "attempts" : "sendAttempts";
+    const exhausted = side === "fetch" ? "fetch-failed" : "reply-retries-exhausted";
+
+    it(`${side}: sends one reply, from one agent turn, once the token works after a day`, async () => {
+      for (const status of [401, 403]) {
+        const s = await setup(side);
+        s.fail(sdkError(status, "unauthorized"));
+        await s.drainFor(DAY);
+        expect(s.requests()).toBeGreaterThan(8);
+        expect(await s.item()).toMatchObject({ state: live, [counter]: 0 });
+        s.fail(undefined);
+        await s.drainFor(DAY);
+        expect((await s.item())?.state).toBe("done");
+        expect(s.h.api.replies).toHaveLength(1);
+        expect(s.h.turns).toHaveLength(1);
+      }
+    });
+
+    it(`${side}: backs off up to 30 minutes`, async () => {
+      const s = await setup(side);
+      s.fail(sdkError(401, "unauthorized"));
+      await s.h.runtime.drain();
+      await s.h.runtime.drain(); // no time passed: backoff holds
+      expect(s.requests()).toBe(1);
+      expect((await s.item())?.retryAt).toBe(T0 + TURN_BACKOFF_MS);
+      await s.drainFor(DAY);
+      const item = await s.item();
+      expect(item!.retryAt! - item!.updatedAt).toBe(HALF_HOUR);
+    });
+
+    it(`${side}: one 500 after a long token outage is the first attempt, not the last`, async () => {
+      const s = await setup(side);
+      s.fail(sdkError(401, "unauthorized"));
+      await s.drainFor(DAY);
+      s.fail(sdkError(500, "boom"));
+      await s.drainFor(HALF_HOUR);
+      expect(await s.item()).toMatchObject({ state: live, [counter]: 1 });
+    });
+
+    it(`${side}: ends as token-rejected a week after the message arrived`, async () => {
+      const s = await setup(side);
+      s.fail(sdkError(403, "forbidden"));
+      await s.drainFor(7 * DAY);
+      expect((await s.item())?.state).toBe(live);
+      await s.drainFor(2 * HALF_HOUR);
+      expect(await s.item()).toMatchObject({ state: ended, reason: "token-rejected" });
+      const before = s.requests();
+      await s.drainFor(DAY);
+      expect(s.requests()).toBe(before);
+    });
+
+    it(`${side}: a 5xx still exhausts after 8 attempts`, async () => {
+      const s = await setup(side);
+      s.fail(sdkError(503, "unavailable"));
+      await s.drainFor(DAY);
+      expect(await s.item()).toMatchObject({ state: ended, reason: exhausted, [counter]: 8 });
+      expect(s.requests()).toBe(8);
+    });
+
+    it(`${side}: logs what the API said, and does not claim the token is bad`, async () => {
+      const s = await setup(side);
+      s.fail(sdkError(403, "You cannot do this with this inbox."));
+      await s.h.runtime.drain();
+      const lines = s.log.warn.mock.calls.map(([msg, meta]) => `${msg} ${JSON.stringify(meta)}`).join("\n");
+      expect(lines).toContain("Mailtrap refused the request");
+      expect(lines).toContain("You cannot do this with this inbox.");
+      expect(lines).not.toContain("token rejected");
+    });
+  }
+
+  it("reply: logs what the API said on other failures too", async () => {
+    const s = await setup("reply");
+    s.fail(sdkError(500, "upstream exploded"));
+    await s.h.runtime.drain();
+    expect(s.log.warn).toHaveBeenCalledWith("mailtrap: reply failed", expect.objectContaining({ status: 500, error: expect.stringContaining("upstream exploded") }));
   });
 });

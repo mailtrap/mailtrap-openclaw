@@ -25,9 +25,14 @@ export function httpStatus(err: unknown): number | undefined {
 
 /**
  * True for 4xx statuses that waiting cannot fix (404, 422, ...). 408 and 429 are
- * transient; 401 and 403 are credential faults that clear once the token is
- * rotated or re-scoped, so they are retried with backoff rather than dropped.
+ * transient; 401 and 403 clear once the token is rotated or re-scoped (see
+ * `isRefusedStatus`), so they are retried with backoff rather than dropped.
  */
 export function isPermanentStatus(status: number | undefined): boolean {
   return status !== undefined && status >= 400 && status < 500 && ![401, 403, 408, 429].includes(status);
+}
+
+/** True when Mailtrap refused the request itself (401 or 403). */
+export function isRefusedStatus(status: number | undefined): boolean {
+  return status === 401 || status === 403;
 }

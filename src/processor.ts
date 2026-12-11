@@ -1,7 +1,7 @@
 import { parseAddress } from "./address.js";
 import { fetchAttachments, loadOutboundAttachments, type InboundAttachmentDeps, type InboundMedia, type OutboundDeps } from "./attachments.js";
-import { httpStatus, isPermanentStatus } from "./http-status.js";
-import { threadRef, type Ledger, type LedgerItem, type PendingReply } from "./ledger.js";
+import { httpStatus, isPermanentStatus, isRefusedStatus } from "./http-status.js";
+import { WEEK_MS, threadRef, type Ledger, type LedgerItem, type PendingReply } from "./ledger.js";
 import { checkSender, isAutomatic, type Authenticator } from "./sender-check.js";
 import type { ReplyIdentity } from "./config.js";
 import type { InboundApi, InboundMessage, Logger } from "./types.js";
@@ -10,6 +10,11 @@ import type { InboundApi, InboundMessage, Logger } from "./types.js";
 export const MAX_FETCH_ATTEMPTS = 8;
 export const MAX_FETCH_BACKOFF_MS = 30 * 60_000;
 export const MAX_SEND_ATTEMPTS = 8;
+/**
+ * A request refused with 401/403 is retried (backoff capped at 30 min) until the item is this old, without using up
+ * the attempts above. It needs its own end: every ledger update renews the entry's TTL, so it would never expire.
+ */
+export const MAX_REFUSED_AGE_MS = WEEK_MS;
 /** A throwing agent turn is paid work; it is retried this many times, with backoff, then the item fails. */
 export const MAX_AUTH_ATTEMPTS = 5;
 export const MAX_TURN_ATTEMPTS = 3;
@@ -164,12 +169,12 @@ export class Processor {
     try {
       msg = await this.d.api.getMessage(this.d.inboxId, id);
     } catch (err) {
-      const attempts = item.attempts + 1;
       const status = httpStatus(err);
-      // 4xx other than 401/403/408/429 (404, 422, ...) will not clear by waiting; network errors, 5xx, 408, 429 and credential faults (401/403) will.
+      if (isRefusedStatus(status)) return this.refused(item, "dropped", status, err);
+      const attempts = item.attempts + 1;
+      // 4xx other than 408/429 (404, 422, ...) will not clear by waiting; network errors, 5xx, 408 and 429 will.
       const permanent = isPermanentStatus(status);
       const exhausted = permanent || attempts >= MAX_FETCH_ATTEMPTS;
-      if (status === 401 || status === 403) this.d.log.warn("mailtrap: API token rejected; fix the channel apiToken, mail is kept and retried", { status });
       this.d.log.warn("mailtrap: could not fetch message", { id, attempts, status, permanent, exhausted, error: String(err) });
       await this.d.ledger.update(
         id,
@@ -282,6 +287,28 @@ export class Processor {
     await this.d.ledger.update(id, { state: "dropped", reason });
   }
 
+  /**
+   * Mailtrap answered 401/403. A 403 does not always mean a bad token, so the log carries the
+   * API's own text. The item keeps its state and is retried until `MAX_REFUSED_AGE_MS`, then gets `end`.
+   */
+  private async refused(item: LedgerItem, end: "dropped" | "failed", status: number | undefined, err: unknown): Promise<void> {
+    const now = (this.d.now ?? Date.now)();
+    const tokenAttempts = (item.tokenAttempts ?? 0) + 1;
+    const expired = now - item.enqueuedAt >= MAX_REFUSED_AGE_MS;
+    this.d.log.warn(
+      expired
+        ? "mailtrap: Mailtrap refused the request for a week; giving up on this message"
+        : "mailtrap: Mailtrap refused the request; check the channel apiToken. The message is kept and retried",
+      { id: item.id, state: item.state, status, tokenAttempts, error: String(err) }
+    );
+    await this.d.ledger.update(
+      item.id,
+      expired
+        ? { state: end, reason: "token-rejected", tokenAttempts }
+        : { tokenAttempts, retryAt: now + Math.min(TURN_BACKOFF_MS * 2 ** (tokenAttempts - 1), MAX_FETCH_BACKOFF_MS) }
+    );
+  }
+
   /** Marks `sending` first, so a crash after the API call can be reconciled on restart. */
   async startReply(id: string, reply: PendingReply): Promise<void> {
     const cur = (await this.d.ledger.get(id)) as LedgerItem;
@@ -317,11 +344,11 @@ export class Processor {
       });
     } catch (err) {
       const status = httpStatus(err);
+      if (isRefusedStatus(status)) return this.refused(item, "failed", status, err);
       const attempts = (item.sendAttempts ?? 0) + 1;
       const permanent = isPermanentStatus(status);
       const exhausted = attempts >= MAX_SEND_ATTEMPTS;
-      if (status === 401 || status === 403) this.d.log.warn("mailtrap: API token rejected; fix the channel apiToken, the reply is kept and retried", { status });
-      this.d.log.warn("mailtrap: reply failed", { id, status, attempts, permanent });
+      this.d.log.warn("mailtrap: reply failed", { id, status, attempts, permanent, error: String(err) });
       await this.d.ledger.update(id, permanent || exhausted ? { state: "failed", reason: permanent ? `reply-refused-${status}` : "reply-retries-exhausted", sendAttempts: attempts } : { sendAttempts: attempts, retryAt: (this.d.now ?? Date.now)() + Math.min(TURN_BACKOFF_MS * 2 ** (attempts - 1), MAX_FETCH_BACKOFF_MS) });
       return;
     }
