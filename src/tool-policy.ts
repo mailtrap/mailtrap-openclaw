@@ -7,8 +7,9 @@ export const MCP_SERVER_KEY = "mailtrap";
  * Tools of mcp-mailtrap that can send, forward or reply to real recipients, or
  * set up something that does. Email-triggered turns may not call them:
  * the channel is reply-only, and the only reply path is the
- * channel's own `reply` call. Reading, templates and Sandbox (testing) tools
- * stay available. Names are checked against the server's real `tools/list`
+ * channel's own `reply` call. With the server prefix they are blocked anyway,
+ * because they are not in `ALLOWED_MCP_TOOLS`; this list also covers their
+ * unprefixed names. Names are checked against the server's real `tools/list`
  * in test/tool-policy.test.ts.
  */
 export const DENIED_MCP_TOOLS = [
@@ -28,6 +29,70 @@ export const DENIED_MCP_TOOLS = [
   "create-inbound-forward-rule",
   "update-inbound-forward-rule",
   "send-domain-setup-instructions"
+] as const;
+
+/**
+ * The only mcp-mailtrap tools an email turn may call: reads, and sending into a Sandbox (no real
+ * delivery). Everything else on that server is blocked. These are names, not a `list-*`/`get-*`
+ * pattern, so a tool added by a later server version stays blocked until it is added here. Reads
+ * left out on purpose: `get-sandbox` (prints the SMTP password) and those that describe API
+ * tokens, accounts, permissions, billing and webhooks.
+ */
+export const ALLOWED_MCP_TOOLS = [
+  // Inbound
+  "list-inbound-folders",
+  "get-inbound-folder",
+  "list-inbound-inboxes",
+  "get-inbound-inbox",
+  "list-inbound-messages",
+  "get-inbound-message",
+  "list-inbound-threads",
+  "get-inbound-thread",
+  "list-inbound-forward-rules",
+  "get-inbound-forward-rule",
+  // Sandbox
+  "list-sandbox-projects",
+  "get-sandbox-project",
+  "list-sandboxes",
+  "get-sandbox-messages",
+  "show-sandbox-email-message",
+  "get-sandbox-message-eml",
+  "get-sandbox-message-headers",
+  "get-sandbox-message-html",
+  "get-sandbox-message-html-analysis",
+  "get-sandbox-message-html-source",
+  "get-sandbox-message-raw",
+  "get-sandbox-message-spam-score",
+  "get-sandbox-message-text",
+  "list-sandbox-attachments",
+  "get-sandbox-attachment",
+  "send-sandbox-email",
+  "batch-send-sandbox-email",
+  // templates
+  "list-templates",
+  "get-template",
+  // contacts
+  "get-contact",
+  "list-contact-fields",
+  "get-contact-field",
+  "list-contact-lists",
+  "get-contact-list",
+  "get-contact-import",
+  "get-contact-export",
+  // domains
+  "list-domains",
+  "get-domain",
+  "get-company-info",
+  // campaigns, logs and statistics
+  "list-email-campaigns",
+  "get-email-campaign",
+  "get-email-campaign-stats",
+  "get-marketing-stats",
+  "get-sending-stats",
+  "list-email-logs",
+  "get-email-log-message",
+  "list-suppressions",
+  "list-tracking-opt-outs"
 ] as const;
 
 export function deniedToolNames(): string[] {
@@ -136,9 +201,15 @@ const denied = new Set(
   ].map(normalizeToolName)
 );
 
+const allowedMcp = new Set(ALLOWED_MCP_TOOLS.map((t) => normalizeToolName(t)));
+
+/** A tool of the Mailtrap MCP server, in either harness spelling. Checked on the raw name: `normalizeToolName` strips the prefix. */
+const MAILTRAP_MCP_PREFIX = new RegExp(`^(mcp__)?${MCP_SERVER_KEY}__`, "i");
+
 /** True for a tool the email turn may not call, under any harness spelling. */
 export function isDeniedToolName(name: string): boolean {
-  return denied.has(normalizeToolName(name));
+  const normalized = normalizeToolName(name);
+  return denied.has(normalized) || (MAILTRAP_MCP_PREFIX.test(name.trim()) && !allowedMcp.has(normalized));
 }
 
 /**
@@ -189,8 +260,8 @@ function messageEscapesConversation(params: unknown, sessionKey: string | undefi
 
 /**
  * `before_tool_call` guard: in any turn that came in through this channel it blocks the denied
- * tools (matched by normalized name, see `normalizeToolName`) and any `message` call aimed at
- * another conversation. Either match identifies an email turn: the email session key, or the
+ * tools (matched by normalized name, see `normalizeToolName`), every Mailtrap MCP tool that is
+ * not in `ALLOWED_MCP_TOOLS`, and any `message` call aimed at another conversation. Either match identifies an email turn: the email session key, or the
  * host's `ctx.requester.channel` (set for message turns); a `channelId` equal to the channel name
  * is kept as a harmless third.
  */
@@ -199,7 +270,8 @@ export function guardToolCall(
   ctx: { channelId?: string; sessionKey?: string; requester?: { channel?: string } }
 ): { block: true; blockReason: string } | undefined {
   if (!isEmailSessionKey(ctx.sessionKey) && ctx.requester?.channel !== CHANNEL_ID && ctx.channelId !== CHANNEL_ID) return undefined;
-  if (normalizeToolName(event.toolName) === "message") {
+  // Only OpenClaw's own `message` is the reply path; a Mailtrap MCP tool of that name goes through the allow list below.
+  if (normalizeToolName(event.toolName) === "message" && !MAILTRAP_MCP_PREFIX.test(event.toolName.trim())) {
     if (!messageEscapesConversation(event.params, ctx.sessionKey)) return undefined;
     return { block: true, blockReason: "Mailtrap email turns may use the message tool only for this conversation: leave out channel, target and other routing fields." };
   }
@@ -207,5 +279,5 @@ export function guardToolCall(
     return { block: true, blockReason: "Mailtrap email turns can't run shell commands: a shell could send email around the reply-only rule. Answer in your reply text instead." };
   }
   if (!isDeniedToolName(event.toolName)) return undefined;
-  return { block: true, blockReason: "Mailtrap email turns are reply-only: sending, forwarding, replying, scheduling, changing config and spawning sub-agents by tool is disabled. Answer in your reply text instead." };
+  return { block: true, blockReason: "Mailtrap email turns are reply-only: sending, forwarding, replying, scheduling, changing config or the Mailtrap account, and spawning sub-agents by tool is disabled. Answer in your reply text instead." };
 }

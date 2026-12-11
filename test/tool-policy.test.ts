@@ -3,7 +3,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { mailtrapChannelPlugin } from "../src/channel.js";
-import { DENIED_CROSS_SESSION_TOOLS, DENIED_MCP_TOOLS, MCP_SERVER_KEY, deniedToolNames, guardToolCall, isEmailSessionKey } from "../src/tool-policy.js";
+import { ALLOWED_MCP_TOOLS, DENIED_CROSS_SESSION_TOOLS, DENIED_MCP_TOOLS, MCP_SERVER_KEY, deniedToolNames, guardToolCall, isEmailSessionKey } from "../src/tool-policy.js";
 import { resolveAgentRoute } from "openclaw/plugin-sdk/routing";
 import { emailSessionKey } from "../src/agent-turn.js";
 import { realTurnHost } from "./helpers/turn-host.js";
@@ -73,6 +73,69 @@ describe("email-turn tool deny", () => {
     expect(guardToolCall({ toolName: "mailtrap__list-templates" }, { channelId: "mailtrap" })).toBeUndefined();
     expect(guardToolCall({ toolName: "mailtrap__send-email" }, { channelId: "telegram" })).toBeUndefined();
     expect(guardToolCall({ toolName: "mailtrap__send-email" }, {})).toBeUndefined();
+  });
+});
+
+describe("Mailtrap MCP allow list on email turns", () => {
+  const tools = realTools();
+  const email = { sessionKey: "agent:main:mailtrap:default:direct:alex@example.test:thread:c1" };
+  const other = { sessionKey: "agent:main:main", requester: { channel: "telegram" } };
+  /** The OpenClaw and the Codex spelling of one tool. */
+  const spellings = (t: string) => [`mailtrap__${t}`, `mcp__mailtrap__${t.replace(/-/g, "_")}`];
+
+  it("lists only tools that really exist in the pinned mcp-mailtrap", () => {
+    for (const t of ALLOWED_MCP_TOOLS) expect(tools, `${t} is not a real tool`).toContain(t);
+  });
+
+  it("lets the listed tools through and blocks every other real tool, in both spellings", () => {
+    const listed = new Set<string>(ALLOWED_MCP_TOOLS);
+    const open = tools.filter((t) => spellings(t).some((toolName) => !guardToolCall({ toolName }, email)));
+    expect(open.sort()).toEqual([...listed].sort());
+    for (const t of listed) for (const toolName of spellings(t)) expect(guardToolCall({ toolName }, email), toolName).toBeUndefined();
+  });
+
+  it("lists no tool that changes anything, apart from Sandbox sending", () => {
+    const writes = ALLOWED_MCP_TOOLS.filter((t) => !/^(list|get|show)-/.test(t));
+    expect([...writes].sort()).toEqual(["batch-send-sandbox-email", "send-sandbox-email"]);
+  });
+
+  it("blocks the reads that print credentials or describe tokens, accounts, billing and webhooks", () => {
+    const reads = [
+      "get-sandbox", // prints the SMTP password
+      "list-api-tokens", "get-api-token", "list-accounts", "list-sub-accounts", "list-account-accesses",
+      "get-permission-resources", "get-billing-usage", "list-webhooks", "get-webhook"
+    ];
+    for (const t of reads) {
+      expect(tools).toContain(t);
+      for (const toolName of spellings(t)) expect(guardToolCall({ toolName }, email), toolName).toMatchObject({ block: true });
+    }
+  });
+
+  it("blocks the admin and template-editing tools by name", () => {
+    const admin = [
+      "create-api-token", "reset-api-token", "delete-api-token", "bulk-update-permissions", "remove-account-access", "create-sub-account",
+      "create-webhook", "update-webhook", "delete-domain", "reset-sandbox-credentials", "create-template", "update-template", "delete-template"
+    ];
+    for (const t of admin) {
+      expect(tools).toContain(t);
+      for (const toolName of spellings(t)) expect(guardToolCall({ toolName }, email), toolName).toMatchObject({ block: true });
+    }
+  });
+
+  it("blocks a tool a later server version might add, even one named like a read", () => {
+    for (const t of ["get-something-new", "create-something-new"]) {
+      for (const toolName of spellings(t)) expect(guardToolCall({ toolName }, email), toolName).toMatchObject({ block: true });
+    }
+  });
+
+  it("blocks a Mailtrap tool named like the reply tool, which is not on the list", () => {
+    for (const toolName of spellings("message")) expect(guardToolCall({ toolName, params: { text: "hi" } }, email), toolName).toMatchObject({ block: true });
+    expect(guardToolCall({ toolName: "message", params: { text: "hi" } }, email)).toBeUndefined();
+  });
+
+  it("leaves other servers' tools and other channels' turns alone", () => {
+    for (const toolName of ["other__create-thing", "mcp__other__create_thing"]) expect(guardToolCall({ toolName }, email), toolName).toBeUndefined();
+    for (const toolName of spellings("create-api-token")) expect(guardToolCall({ toolName }, other), toolName).toBeUndefined();
   });
 });
 
