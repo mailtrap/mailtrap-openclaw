@@ -24,6 +24,8 @@ export interface MailtrapAccountConfig {
   outboundMaxMb?: number;
   /** Testing only: skips the DKIM check. The allowlist still applies. */
   allowUnauthenticated?: boolean;
+  /** Lets OpenClaw's Code Mode run on email turns. Off by default; see the README for the risk. */
+  allowCodeMode?: boolean;
   pollIntervalSec?: number;
 }
 
@@ -41,6 +43,7 @@ export interface ResolvedAccount {
   mediaMaxBytes: number;
   outboundMaxBytes: number;
   allowUnauthenticated: boolean;
+  allowCodeMode: boolean;
   pollIntervalMs: number;
 }
 
@@ -104,6 +107,7 @@ export function resolveAccount(cfg: unknown, accountId?: string | null): Resolve
     mediaMaxBytes: Math.floor(mediaMb * 1024 * 1024),
     outboundMaxBytes: Math.floor(outMb * 1024 * 1024),
     allowUnauthenticated: own.allowUnauthenticated === true,
+    allowCodeMode: own.allowCodeMode === true,
     pollIntervalMs: pollSec * 1000
   };
 }
@@ -180,6 +184,7 @@ const accountProperties = {
   mediaMaxMb: { type: "number", exclusiveMinimum: 0 },
   outboundMaxMb: { type: "number", exclusiveMinimum: 0 },
   allowUnauthenticated: { type: "boolean" },
+  allowCodeMode: { type: "boolean" },
   pollIntervalSec: { type: "number", minimum: MIN_POLL_INTERVAL_SEC, maximum: MAX_POLL_INTERVAL_SEC }
 } as const;
 
@@ -201,5 +206,6 @@ export const channelUiHints = {
   inboxId: { label: "Inbound inbox ID" },
   allowFrom: { label: "Allowed senders (addresses or @domain)" },
   from: { label: "Reply from address (custom-domain inboxes only)" },
-  allowUnauthenticated: { label: "Skip DKIM check (testing only)" }
+  allowUnauthenticated: { label: "Skip DKIM check (testing only)" },
+  allowCodeMode: { label: "Allow Code Mode on email turns" }
 } as const;

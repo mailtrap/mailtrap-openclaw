@@ -1,8 +1,10 @@
 import { defineChannelPluginEntry } from "openclaw/plugin-sdk/channel-core";
+import { resolveAgentWorkspaceDir } from "openclaw/plugin-sdk/health";
 import { readRequestBodyWithLimit, runDetachedWebhookWork } from "openclaw/plugin-sdk/webhook-request-guards";
 import { mailtrapChannelPlugin } from "./channel.js";
 import { cliDeps, registerMailtrapCli } from "./cli.js";
 import { setHostApi, type HostApi } from "./openclaw-host.js";
+import { resolveAccount } from "./config.js";
 import { guardToolCall } from "./tool-policy.js";
 import { WEBHOOK_PATH } from "./webhook.js";
 import { createWebhookRouteHandler } from "./webhook-route.js";
@@ -27,8 +29,13 @@ export default defineChannelPluginEntry({
   },
   registerFull(api) {
     setHostApi(api as unknown as HostApi);
-    // The deny layer for email turns: OpenClaw skips group.resolveToolPolicy for direct messages, so this hook is the one that works.
-    api.on("before_tool_call", (event, ctx) => guardToolCall(event, ctx));
+    // The tool guard for email turns: OpenClaw skips group.resolveToolPolicy for direct messages, so this hook is the one that works.
+    api.on("before_tool_call", (event, ctx) =>
+      guardToolCall(event, ctx, {
+        workspaceDir: (agentId) => resolveAgentWorkspaceDir(api.runtime.config.current() as never, agentId),
+        allowCodeMode: (accountId) => resolveAccount(api.runtime.config.current(), accountId).allowCodeMode
+      })
+    );
     api.registerHttpRoute({
       path: WEBHOOK_PATH,
       auth: "plugin", // the Mailtrap-Signature header is checked in handleWebhook

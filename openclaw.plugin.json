@@ -47,6 +47,9 @@
           "allowUnauthenticated": {
             "type": "boolean"
           },
+          "allowCodeMode": {
+            "type": "boolean"
+          },
           "pollIntervalSec": {
             "type": "number",
             "minimum": 5,
@@ -88,6 +91,9 @@
                 "allowUnauthenticated": {
                   "type": "boolean"
                 },
+                "allowCodeMode": {
+                  "type": "boolean"
+                },
                 "pollIntervalSec": {
                   "type": "number",
                   "minimum": 5,
@@ -114,6 +120,9 @@
         },
         "allowUnauthenticated": {
           "label": "Skip DKIM check (testing only)"
+        },
+        "allowCodeMode": {
+          "label": "Allow Code Mode on email turns"
         }
       }
     }

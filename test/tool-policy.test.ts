@@ -3,7 +3,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { mailtrapChannelPlugin } from "../src/channel.js";
-import { ALLOWED_MCP_TOOLS, DENIED_CROSS_SESSION_TOOLS, DENIED_MCP_TOOLS, MCP_SERVER_KEY, deniedToolNames, guardToolCall, isEmailSessionKey } from "../src/tool-policy.js";
+import { ALLOWED_MCP_TOOLS, DENIED_MCP_TOOLS, MCP_SERVER_KEY, deniedToolNames, guardToolCall, isEmailSessionKey } from "../src/tool-policy.js";
 import { resolveAgentRoute } from "openclaw/plugin-sdk/routing";
 import { emailSessionKey } from "../src/agent-turn.js";
 import { realTurnHost } from "./helpers/turn-host.js";
@@ -133,8 +133,11 @@ describe("Mailtrap MCP allow list on email turns", () => {
     expect(guardToolCall({ toolName: "message", params: { text: "hi" } }, email)).toBeUndefined();
   });
 
-  it("leaves other servers' tools and other channels' turns alone", () => {
-    for (const toolName of ["other__create-thing", "mcp__other__create_thing"]) expect(guardToolCall({ toolName }, email), toolName).toBeUndefined();
+  it("blocks other servers' tools too, and leaves other channels' turns alone", () => {
+    for (const toolName of ["other__create-thing", "mcp__other__create_thing"]) {
+      expect(guardToolCall({ toolName }, email), toolName).toMatchObject({ block: true });
+      expect(guardToolCall({ toolName }, other), toolName).toBeUndefined();
+    }
     for (const toolName of spellings("create-api-token")) expect(guardToolCall({ toolName }, other), toolName).toBeUndefined();
   });
 });
@@ -176,8 +179,7 @@ describe("sub-agent spawn on email turns", () => {
 
 describe("cross-session tools on email turns", () => {
   it("blocks sessions_send/history/search/list on an email session only", () => {
-    expect([...DENIED_CROSS_SESSION_TOOLS].sort()).toEqual(["sessions_history", "sessions_list", "sessions_search", "sessions_send"]);
-    for (const toolName of DENIED_CROSS_SESSION_TOOLS) {
+    for (const toolName of ["sessions_send", "sessions_history", "sessions_search", "sessions_list", "session_status"]) {
       expect(guardToolCall({ toolName }, { channelId: "alex@example.test", sessionKey: "agent:main:mailtrap:default:direct:c1" })).toMatchObject({ block: true });
       expect(guardToolCall({ toolName }, { channelId: "telegram", sessionKey: "agent:main:main" })).toBeUndefined();
     }

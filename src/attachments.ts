@@ -102,7 +102,8 @@ export interface OutboundDeps {
   maxBytes: number;
 }
 
-function inside(root: string, file: string): boolean {
+/** True when `file` is below `root`; both must be real paths. */
+export function inside(root: string, file: string): boolean {
   const rel = relative(root, file);
   return rel !== "" && !rel.startsWith("..") && !isAbsolute(rel) && !rel.split(sep).includes("..");
 }

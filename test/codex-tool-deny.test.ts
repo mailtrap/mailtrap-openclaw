@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { guardToolCall, normalizeToolName } from "../src/tool-policy.js";
+import { guardToolCall, isAllowedToolName, normalizeToolName } from "../src/tool-policy.js";
+import { openclawDistModule } from "./helpers/openclaw-dist.js";
 
 const key = "agent:main:mailtrap:default:direct:alex@example.test:thread:conv1";
 const email = { sessionKey: key };
@@ -53,8 +54,53 @@ describe("tool deny under the Codex harness", () => {
       for (const t of ["process", "gateway_process", "write_stdin", "cron", "gateway", "openclaw", "nodes"]) blocked(t);
     });
 
+    it("blocks the scheduler under the name the installed OpenClaw registers", () => {
+      const name = /AUTOMATIONS_TOOL_NAME = "([^"]+)"/.exec(openclawDistModule("automations-tool-name"))?.[1];
+      expect(name).toBeTruthy();
+      expect(isAllowedToolName(name!)).toBe(false);
+      blocked(name!);
+      expect(run(name!, { action: "add" }, { sessionKey: "agent:main:main", requester: { channel: "telegram" } })).toBeUndefined();
+    });
+
+    const anyParams = [undefined, {}, { path: "/etc/hostname" }, { script: "ls" }, { action: { type: "exec", command: ["ls"] } }, { code: "1" }, "ls"];
+    const other = { sessionKey: "agent:main:main", requester: { channel: "telegram" } };
+
+    it("blocks the file, web, browser and host tools by name, whatever the params", () => {
+      for (const t of ["read", "write", "edit", "apply_patch", "apply-patch", "Read", "web_fetch", "browser", "code_execution", "terminal", "computer", "plugins", "ls", "skill_workshop", "file_fetch", "file_write", "dir_list", "dir_fetch"]) {
+        for (const params of anyParams) {
+          expect(run(t, params), t).toMatchObject({ block: true });
+          expect(run(t, params, other), t).toBeUndefined();
+        }
+      }
+    });
+
+    it("names the file tools as the installed OpenClaw registers them", () => {
+      const names = (module: string) => [...openclawDistModule(module).matchAll(/^\s*name: "([^"]+)"/gm)].map((m) => m[1]!);
+      const transfer = names("descriptors");
+      expect(transfer.sort()).toEqual(["dir_fetch", "dir_list", "file_fetch", "file_write"]);
+      for (const t of transfer) blocked(t);
+      for (const t of ["ls", "skill_workshop"]) {
+        expect(names("core-tool-factory-descriptors")).toContain(t);
+        blocked(t);
+      }
+    });
+
+    it("blocks every shell name except exec, whatever the params", () => {
+      for (const t of ["shell", "shell_command", "local_shell", "bash", "exec_command", "gateway_exec"]) {
+        for (const params of anyParams) {
+          expect(run(t, params), t).toMatchObject({ block: true });
+          expect(run(t, params, other), t).toBeUndefined();
+        }
+      }
+    });
+
+    it("lets exec through as Code Mode and blocks it as a shell", () => {
+      expect(run("exec", { code: "await tools.message({ text: 'hi' })" })).toBeUndefined();
+      expect(run("exec", { command: "ls" })).toMatchObject({ block: true });
+      expect(run("exec", { cmd: "ls" })).toMatchObject({ block: true });
+    });
+
     it("leaves shells and control-plane tools alone outside email turns", () => {
-      const other = { sessionKey: "agent:main:main", requester: { channel: "telegram" } };
       expect(run("exec", { command: curl }, other)).toBeUndefined();
       expect(run("cron", { action: "add" }, other)).toBeUndefined();
     });

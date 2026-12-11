@@ -1,3 +1,10 @@
+import { realpathSync } from "node:fs";
+import { isAbsolute, join, relative, sep } from "node:path";
+import { fileURLToPath } from "node:url";
+import { resolveUserPath } from "openclaw/plugin-sdk/account-resolution";
+import { getMediaDir } from "openclaw/plugin-sdk/media-runtime";
+import { inside } from "./attachments.js";
+import { resolveAgentConfig } from "openclaw/plugin-sdk/agent-scope-runtime";
 import { CHANNEL_ID } from "./config.js";
 
 /** Key of the MCP server in openclaw.plugin.json. OpenClaw exposes its tools as `<key>__<tool>`. */
@@ -7,10 +14,10 @@ export const MCP_SERVER_KEY = "mailtrap";
  * Tools of mcp-mailtrap that can send, forward or reply to real recipients, or
  * set up something that does. Email-triggered turns may not call them:
  * the channel is reply-only, and the only reply path is the
- * channel's own `reply` call. With the server prefix they are blocked anyway,
- * because they are not in `ALLOWED_MCP_TOOLS`; this list also covers their
- * unprefixed names. Names are checked against the server's real `tools/list`
- * in test/tool-policy.test.ts.
+ * channel's own `reply` call. On email turns they are blocked anyway, because
+ * they are not in `ALLOWED_MCP_TOOLS`; this list is what `resolveEmailToolPolicy`
+ * gives OpenClaw's group tool policy. Names are checked against the server's
+ * real `tools/list` in test/tool-policy.test.ts.
  */
 export const DENIED_MCP_TOOLS = [
   // sending
@@ -105,69 +112,60 @@ export function resolveEmailToolPolicy(): { deny: string[] } {
 }
 
 /**
- * Routes that start a child session. The child's key is `agent:<id>:subagent:<uuid>`,
- * so it no longer looks like an email session and the guard could not see it; and
- * OpenClaw's own sub-agent deny list doesn't cover MCP tools. Blocking the spawn
- * on email turns keeps the reply-only rule from being sidestepped. Names are the
- * ones OpenClaw registers (`sessions_spawn`, `subagents`).
+ * Every tool an email turn may call besides the Mailtrap tools in `ALLOWED_MCP_TOOLS`; anything
+ * else is blocked, including a tool that a later OpenClaw, another plugin or another MCP server
+ * adds. Names as OpenClaw registers them, checked against the installed package in
+ * test/allow-list.test.ts, and matched exactly: another plugin's `web-search` is not `web_search`.
+ * Some of them get a parameter check as well: `message` (routing and attachments), `exec` (no shell
+ * command, and Code Mode only where `allowCodeMode` is on), `dispatch_action` (the tool it calls),
+ * and the tools that open media files (`MEDIA_INPUT_FIELDS`). Left out because they start model
+ * turns on their own: the tools that set or change a goal (OpenClaw keeps pursuing an active goal
+ * after every turn) and `image_generate`, `video_generate` and `music_generate` (OpenClaw wakes the
+ * session for a new turn when one finishes in the background, and that turn can generate again).
  */
-export const DENIED_SPAWN_TOOLS = ["sessions_spawn", "subagents"] as const;
-
-/**
- * Cross-session reach: with OpenClaw's default `tools.sessions.visibility: all`, an email turn
- * could message (`sessions_send`) or read (`sessions_history`, `sessions_search`, `sessions_list`)
- * the main session, whose key is not an email key, where the send tools are not guarded.
- */
-export const DENIED_CROSS_SESSION_TOOLS = ["sessions_send", "sessions_history", "sessions_search", "sessions_list"] as const;
-
-/**
- * Codex-harness names. Under the Codex harness the agent also sees Codex's own sub-agent tools and
- * OpenClaw's conversation tools (docs/concepts/session-tool.md in the OpenClaw package):
- * `spawn_agent` starts a child session whose key no longer looks like an email session,
- * `send_input`/`send_message`/`followup_task`/`resume_agent` drive other agents, `conversations_send`
- * and `conversations_turn` send to any external conversation, and `sessions` patches or deletes
- * other sessions.
- */
-export const DENIED_CODEX_TOOLS = [
-  "spawn_agent",
-  "send_input",
-  "send_message",
-  "followup_task",
-  "resume_agent",
-  "conversations_list",
-  "conversations_send",
-  "conversations_turn",
-  "sessions"
+export const ALLOWED_TOOLS = [
+  // the reply
+  "message",
+  // tool plumbing
+  "tool_search",
+  "tool_describe",
+  "dispatch_action",
+  "sessions_yield",
+  "structured_output",
+  // planning inside the email session, read only for goals
+  "get_goal",
+  "progress_card",
+  // skills, read only
+  "skills_read",
+  "skills_search",
+  // web search (no page fetching or browsing)
+  "web_search",
+  "x_search",
+  // media
+  "view_image",
+  "pdf",
+  "tts",
+  // memory and wiki, read only
+  "memory_search",
+  "memory_get",
+  "wiki_search",
+  "wiki_get",
+  "wiki_status",
+  // Codex code mode, and OpenClaw's Code Mode where `allowCodeMode` is on
+  "exec"
 ] as const;
 
-/**
- * Control-plane tools, denied on email turns as OpenClaw advises for any surface that handles
- * untrusted content (docs/gateway/security/tool-permissions.md): `cron` schedules a job that runs
- * later in a session that is not an email session, where the send tools are not guarded;
- * `gateway` reads config (secrets); `openclaw` requests config and lifecycle changes, which could
- * turn this guard off; `nodes` runs commands on paired devices (`system.run`).
- */
-export const DENIED_CONTROL_TOOLS = ["cron", "gateway", "openclaw", "nodes"] as const;
+/** OpenClaw's Code Mode tools: `exec` carries this `toolKind` (dist/code-mode-control-tools-*.mjs), `wait` resumes a cell. */
+export const CODE_MODE_EXEC_TOOL_KIND = "code_mode_exec";
+const CODE_MODE_WAIT_TOOL = "wait";
 
 /**
- * Tools that keep driving a shell process; denied outright, since the shell itself is denied.
- * OpenClaw's `process` and `gateway_process`, Codex's `write_stdin`.
+ * The one shell name on the allow list. Under Codex `exec` is also Code Mode, whose nested
+ * `tools.*` calls reach this guard one by one (confirmed live 10.11.2026), so it is blocked only
+ * when the call carries a shell command (`command`, or Codex's `cmd`). OpenClaw's own Code Mode
+ * copies its `code` into `command` before this guard sees it, so that one is blocked.
  */
-export const DENIED_PROCESS_TOOLS = ["process", "gateway_process", "write_stdin"] as const;
-
-/**
- * Shell tools. A shell inherits the gateway's environment, including `MAILTRAP_API_TOKEN`, so a
- * shell command could call the Send API directly (the bundled sending-emails skill shows the
- * `curl`). They are denied when the call carries a shell command (`command`, or Codex's `cmd`).
- * Names: OpenClaw `exec`/`gateway_exec`, and the Codex native shell (`exec_command`, which the
- * native hook relay reports as `exec`; `shell`, `shell_command`, `local_shell`, `bash`; see
- * NATIVE_SHELL_APPROVAL_TOOLS in OpenClaw's native-hook-relay). A call without a command is left
- * alone: under Codex `exec` is also Code Mode, whose nested `tools.*` calls reach this guard one
- * by one (confirmed live 10.11.2026).
- */
-export const SHELL_TOOLS = ["exec", "gateway_exec", "exec_command", "shell", "shell_command", "local_shell", "bash"] as const;
-
-const shellTools = new Set(SHELL_TOOLS.map((t) => normalizeToolName(t)));
+const EXEC_TOOL = "exec";
 
 function carriesShellCommand(params: unknown): boolean {
   if (!params || typeof params !== "object" || Array.isArray(params)) return false;
@@ -190,26 +188,16 @@ export function normalizeToolName(name: string): string {
     .replace(/-/g, "_");
 }
 
-const denied = new Set(
-  [
-    ...DENIED_MCP_TOOLS,
-    ...DENIED_SPAWN_TOOLS,
-    ...DENIED_CROSS_SESSION_TOOLS,
-    ...DENIED_CODEX_TOOLS,
-    ...DENIED_CONTROL_TOOLS,
-    ...DENIED_PROCESS_TOOLS
-  ].map(normalizeToolName)
-);
+const allowed = new Set<string>(ALLOWED_TOOLS);
 
 const allowedMcp = new Set(ALLOWED_MCP_TOOLS.map((t) => normalizeToolName(t)));
 
 /** A tool of the Mailtrap MCP server, in either harness spelling. Checked on the raw name: `normalizeToolName` strips the prefix. */
 const MAILTRAP_MCP_PREFIX = new RegExp(`^(mcp__)?${MCP_SERVER_KEY}__`, "i");
 
-/** True for a tool the email turn may not call, under any harness spelling. */
-export function isDeniedToolName(name: string): boolean {
-  const normalized = normalizeToolName(name);
-  return denied.has(normalized) || (MAILTRAP_MCP_PREFIX.test(name.trim()) && !allowedMcp.has(normalized));
+/** True for a tool on the allow lists: a Mailtrap tool under any harness spelling, any other tool by its exact name. */
+export function isAllowedToolName(name: string): boolean {
+  return MAILTRAP_MCP_PREFIX.test(name.trim()) ? allowedMcp.has(normalizeToolName(name)) : allowed.has(name);
 }
 
 /**
@@ -232,7 +220,7 @@ function emailKeyParts(sessionKey: string | undefined): { account: string; peer:
 const sameValue = (v: unknown, want: string | undefined): boolean => typeof v === "string" && want !== undefined && v.trim().toLowerCase() === want;
 
 /**
- * The `message` tool is the agent's reply path, so it is never denied. It can also address another
+ * The `message` tool is the agent's reply path, so it is on the allow list. It can also address another
  * conversation or channel, so on an email turn it is held to the current one: a call may carry no
  * routing fields (the host then uses this turn's conversation) or fields that name this channel,
  * account and sender; anything else, and `broadcast`, is blocked. Routing fields are `channel`,
@@ -259,25 +247,191 @@ function messageEscapesConversation(params: unknown, sessionKey: string | undefi
 }
 
 /**
- * `before_tool_call` guard: in any turn that came in through this channel it blocks the denied
- * tools (matched by normalized name, see `normalizeToolName`), every Mailtrap MCP tool that is
- * not in `ALLOWED_MCP_TOOLS`, and any `message` call aimed at another conversation. Either match identifies an email turn: the email session key, or the
- * host's `ctx.requester.channel` (set for message turns); a `channelId` equal to the channel name
- * is kept as a harmless third.
+ * Fields that name a file to open, per tool: the documents and images the agent looks at. Compared
+ * with the installed OpenClaw in test/media-tools.test.ts.
+ */
+export const MEDIA_INPUT_FIELDS: Record<string, readonly string[]> = {
+  pdf: ["pdf", "pdfs"],
+  view_image: ["path", "paths"]
+};
+
+function mediaSources(record: unknown, fields: readonly string[]): string[] {
+  if (!record || typeof record !== "object" || Array.isArray(record)) return [];
+  const r = record as Record<string, unknown>;
+  return fields
+    .flatMap((f) => [r[f], r[f.replace(/([a-z])([A-Z])/g, "$1_$2").toLowerCase()]])
+    .flat()
+    .filter((v): v is string => typeof v === "string" && v.trim() !== "")
+    .map((v) => v.trim());
+}
+
+/** Real path (symlinks followed) of a local media source, or undefined for anything that can't be resolved. */
+function realMediaPath(source: string): string | undefined {
+  try {
+    const path = /^file:/i.test(source) ? fileURLToPath(source) : source.startsWith("~") ? resolveUserPath(source) : source;
+    // OpenClaw resolves a relative path against the agent workspace or the sandbox, never against a folder allowed here.
+    return isAbsolute(path) ? realpathSync(path) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function realDir(dir: string): string | undefined {
+  try {
+    return realpathSync(dir);
+  } catch {
+    return undefined;
+  }
+}
+
+/** True when a media source is inside OpenClaw's media directory. */
+function isOwnMedia(source: string): boolean {
+  const real = realMediaPath(source);
+  const root = real && realDir(getMediaDir());
+  return !!real && !!root && inside(root, real);
+}
+
+/**
+ * Where OpenClaw stages an inbound attachment for the agent: `media/inbound/openclaw-staged-<id>/` in
+ * the agent workspace (dist/staged-inputs-*.mjs). The prompt names this copy, not the media store's.
+ */
+export const STAGED_INPUT_PREFIX = "openclaw-staged-";
+
+/** True when a media source is a file OpenClaw staged in the agent's workspace for this turn's attachments. */
+function isStagedInput(source: string, workspaceDir: string | undefined): boolean {
+  const real = realMediaPath(source);
+  const root = real && workspaceDir && realDir(join(workspaceDir, "media", "inbound"));
+  if (!real || !root || !inside(root, real)) return false;
+  const [folder, ...rest] = relative(root, real).split(sep);
+  return folder!.startsWith(STAGED_INPUT_PREFIX) && rest.length > 0;
+}
+
+/**
+ * True when a tool that opens media files is given one from outside OpenClaw's media directory. The
+ * agent could otherwise read a private file; a remote URL can
+ * carry data out. Prefixes are dropped as OpenClaw drops them: a leading `@` (not for `pdf`) and `MEDIA:`.
+ */
+function opensForeignFile(tool: string, params: unknown, workspaceDir: string | undefined): boolean {
+  return mediaSources(params, MEDIA_INPUT_FIELDS[tool] ?? []).some((given) => {
+    const source = (tool === "pdf" ? given : given.replace(/^@\s*/, "")).replace(/^MEDIA\s*:\s*(?!\/\/)/i, "");
+    return !source.startsWith("media://inbound/") && !isOwnMedia(source) && !isStagedInput(source, workspaceDir);
+  });
+}
+
+/** Keys of `dispatch_action` that name the tool to call (OpenClaw's TOOL_SEARCH_SELECTOR_KEYS). */
+const DISPATCH_SELECTOR_KEYS = ["id", "toolId", "name"] as const;
+
+const isRecord = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
+const selectorOf = (r: Record<string, unknown>): unknown => r.id ?? r.toolId ?? r.name;
+
+/**
+ * The tool a `dispatch_action` call runs and the input it passes, read as OpenClaw reads them
+ * (dist/tool-search-*.mjs: prepareToolSearchDispatcherArguments, then readToolSearchCallArgs). The
+ * outer `id`, `toolId` or `name` names the tool; only when the outer call names none does a
+ * selector inside `args` (or `input`) name it. A selector is a tool name or a catalog id
+ * `<source>:<sourceName>:<name>`. OpenClaw can also match a flattened call's selectors against its
+ * catalog; this reads the first one, and OpenClaw's own hook on the inner call sees the tool it runs.
+ */
+function dispatchedCall(params: unknown): { name: string; input: unknown } | undefined {
+  let p = isRecord(params) ? params : {};
+  const wrapped = p.args ?? p.input;
+  if (!DISPATCH_SELECTOR_KEYS.some((k) => Object.hasOwn(p, k)) && isRecord(wrapped)) {
+    const selector = selectorOf(wrapped);
+    if (typeof selector === "string" && selector.trim() !== "") {
+      const { args: _args, input: _input, ...outer } = p;
+      p = { ...outer, ...wrapped, id: selector };
+    }
+  }
+  const dotted = Object.fromEntries(Object.entries(p).filter(([k]) => k.startsWith("args.") && k.length > 5).map(([k, v]) => [k.slice(5), v]));
+  const nested = p.args ?? p.input;
+  let selector: unknown;
+  let input: unknown;
+  if (nested != null && !(isRecord(nested) && Object.keys(nested).length === 0)) {
+    selector = selectorOf(p);
+    input = isRecord(nested) ? { ...dotted, ...nested } : nested;
+  } else {
+    const key = DISPATCH_SELECTOR_KEYS.find((k) => p[k] != null);
+    selector = key ? p[key] : undefined;
+    input = { ...dotted, ...Object.fromEntries(Object.entries(p).filter(([k]) => k !== "args" && k !== "input" && k !== key && !k.startsWith("args."))) };
+  }
+  if (typeof selector !== "string" || selector.trim() === "") return undefined;
+  return { name: selector.trim().replace(/^[^:]+:[^:]*:/, ""), input };
+}
+
+type GuardResult = { block: true; blockReason: string } | undefined;
+
+export interface GuardHost {
+  /** The agent's workspace, where OpenClaw stages inbound attachments for the turn. */
+  workspaceDir?: (agentId: string) => string | undefined;
+  /** The account's `allowCodeMode` setting. */
+  allowCodeMode?: (accountId: string) => boolean;
+}
+
+
+/**
+ * `before_tool_call` guard: in any turn that came in through this channel it blocks every tool
+ * that is not on `ALLOWED_TOOLS` or, for the Mailtrap server, `ALLOWED_MCP_TOOLS` (matched by
+ * normalized name, see `normalizeToolName`). Of the allowed tools it also blocks a `message` call
+ * aimed at another conversation, an `exec` that carries a shell command, a `dispatch_action` whose
+ * tool would be blocked, and a media tool given a file from outside OpenClaw's media directory or
+ * the turn's staged attachments. Either match identifies an email turn: the email session key, or
+ * the host's `ctx.requester.channel` (set for message turns); a `channelId` equal to the channel
+ * name is kept as a harmless third.
  */
 export function guardToolCall(
-  event: { toolName: string; params?: unknown },
-  ctx: { channelId?: string; sessionKey?: string; requester?: { channel?: string } }
-): { block: true; blockReason: string } | undefined {
+  event: { toolName: string; params?: unknown; toolKind?: string },
+  ctx: { agentId?: string; channelId?: string; sessionKey?: string; requester?: { channel?: string } },
+  host: GuardHost = {}
+): GuardResult {
   if (!isEmailSessionKey(ctx.sessionKey) && ctx.requester?.channel !== CHANNEL_ID && ctx.channelId !== CHANNEL_ID) return undefined;
-  // Only OpenClaw's own `message` is the reply path; a Mailtrap MCP tool of that name goes through the allow list below.
-  if (normalizeToolName(event.toolName) === "message" && !MAILTRAP_MCP_PREFIX.test(event.toolName.trim())) {
-    if (!messageEscapesConversation(event.params, ctx.sessionKey)) return undefined;
+  // The account is known only from the email session key; without it Code Mode stays off.
+  const account = emailKeyParts(ctx.sessionKey)?.account;
+  const codeMode = account !== undefined && host.allowCodeMode?.(account) === true;
+  if (codeMode && event.toolName === CODE_MODE_WAIT_TOOL) return undefined;
+  if (event.toolName === EXEC_TOOL && event.toolKind === CODE_MODE_EXEC_TOOL_KIND) {
+    if (codeMode) return undefined;
+    return { block: true, blockReason: "Mailtrap email turns can't use OpenClaw's Code Mode: it is off for this email channel. Answer the email in plain text in your reply. The owner can turn Code Mode off for this agent (tools.codeMode: false) or allow it on email turns (allowCodeMode)." };
+  }
+  return checkCall(event.toolName, event.params, ctx, host, false);
+}
+
+function checkCall(toolName: string, params: unknown, ctx: Parameters<typeof guardToolCall>[1], host: GuardHost, dispatched: boolean): GuardResult {
+  if (!isAllowedToolName(toolName) || (dispatched && toolName === "dispatch_action")) {
+    return { block: true, blockReason: "Mailtrap email turns can use only a short list of tools: the reply, Mailtrap reads, web search, read-only skills and memory, and media tools. This one is not on it. Answer in your reply text instead." };
+  }
+  const name = MAILTRAP_MCP_PREFIX.test(toolName.trim()) ? undefined : toolName;
+  if (name === "message" && messageEscapesConversation(params, ctx.sessionKey)) {
     return { block: true, blockReason: "Mailtrap email turns may use the message tool only for this conversation: leave out channel, target and other routing fields." };
   }
-  if (shellTools.has(normalizeToolName(event.toolName)) && carriesShellCommand(event.params)) {
+  if (name === EXEC_TOOL && carriesShellCommand(params)) {
     return { block: true, blockReason: "Mailtrap email turns can't run shell commands: a shell could send email around the reply-only rule. Answer in your reply text instead." };
   }
-  if (!isDeniedToolName(event.toolName)) return undefined;
-  return { block: true, blockReason: "Mailtrap email turns are reply-only: sending, forwarding, replying, scheduling, changing config or the Mailtrap account, and spawning sub-agents by tool is disabled. Answer in your reply text instead." };
+  if (name && name in MEDIA_INPUT_FIELDS) {
+    const agentId = ctx.agentId ?? /^agent:([^:]+):/i.exec(ctx.sessionKey ?? "")?.[1];
+    if (opensForeignFile(name, params, agentId ? host.workspaceDir?.(agentId.toLowerCase()) : undefined)) {
+      return { block: true, blockReason: "Mailtrap email turns may open only files from OpenClaw's media directory, such as this email's attachments or media a tool generated. Other files and web addresses are not available." };
+    }
+  }
+  if (name === "dispatch_action") {
+    const call = dispatchedCall(params);
+    if (!call) return { block: true, blockReason: "Mailtrap email turns can't tell which tool this dispatch_action call runs. Call the tool by its exact id or name." };
+    return checkCall(call.name, call.input, ctx, host, true);
+  }
+  return undefined;
+}
+
+/**
+ * Startup warning for an account with `allowCodeMode` on. The executor is resolved as OpenClaw
+ * resolves it (dist/code-mode-state-*.mjs, resolveCodeModeConfig): the agent's
+ * `tools.codeMode.executor`, else the global `tools.codeMode.executor`, else `node`.
+ */
+export function codeModeWarning(cfg: unknown, agentId: string): string {
+  const raw = (v: unknown): Record<string, unknown> => (isRecord(v) ? v : {});
+  const global = raw(raw(raw(cfg).tools).codeMode);
+  const agent = raw(raw(resolveAgentConfig(cfg as never, agentId)?.tools).codeMode);
+  const executor = Object.hasOwn(agent, "executor") ? agent.executor : (global.executor ?? "node");
+  const text =
+    "mailtrap: allowCodeMode is on, so email can now steer code that OpenClaw runs in Code Mode. Tool calls made from that code are still limited by the email allow list.";
+  if (executor === "quickjs") return text;
+  return `${text} Agent "${agentId}" runs Code Mode with the node executor, and node:vm is not a security boundary: set tools.codeMode.executor: "quickjs" for this agent (agents.list[].tools.codeMode) or globally, or turn allowCodeMode off.`;
 }

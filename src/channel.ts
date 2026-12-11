@@ -8,7 +8,7 @@ import { saveInboundMedia } from "./media-save.js";
 import { defaultDownload } from "./attachments.js";
 import { runAccount } from "./account-runner.js";
 import { createAgentTurnRunner, type TurnHost } from "./agent-turn.js";
-import { resolveEmailToolPolicy } from "./tool-policy.js";
+import { codeModeWarning, resolveEmailToolPolicy } from "./tool-policy.js";
 import { createInboundApi } from "./mailtrap-api.js";
 import { createOpenStore, getHostApi, toLogger } from "./openclaw-host.js";
 import { CHANNEL_ID, isConfigured, listAccountIds, resolveAccount, type ResolvedAccount } from "./config.js";
@@ -35,11 +35,16 @@ export const mailtrapChannelPlugin = createChatChannelPlugin<ResolvedAccount>({
       docsPath: "/channels/mailtrap",
       blurb: "Email the agent at a Mailtrap Inbound address; it replies in the same conversation."
     },
-    // Not consulted for direct messages; the before_tool_call hook (tool-policy.ts) is what denies tools on email turns.
+    // Not consulted for direct messages; the before_tool_call hook (tool-policy.ts) is what blocks tools on email turns.
     groups: { resolveToolPolicy: () => resolveEmailToolPolicy() },
     gateway: {
       async startAccount(ctx) {
         const log = toLogger(ctx.log, `[mailtrap/${ctx.accountId}] `);
+        if (ctx.account.allowCodeMode) {
+          // The agent an email of this account is routed to, before any per-sender binding.
+          const { agentId } = resolveAgentRoute({ cfg: ctx.cfg, channel: CHANNEL_ID, accountId: ctx.accountId });
+          log.warn(codeModeWarning(ctx.cfg, agentId));
+        }
         const host = getHostApi();
         await runAccount(
           ctx.account,

@@ -158,6 +158,8 @@ export function createAgentTurnRunner(opts: AgentTurnOptions): RunAgentTurn {
       // Email is never a command surface, and this event already passed the sender check.
       access: { commands: { authorized: false } },
       extra: {
+        // Never read the body as a slash command (`/goal` and the like), whatever `commands.allowFrom` says.
+        CommandInterpretationSuppressed: true,
         NativeDirectUserId: sender,
         OriginatingChannel: CHANNEL,
         ...(input.media.length
