@@ -219,6 +219,7 @@ export class Processor {
     await this.d.ledger.update(id, {
       state: "processing",
       conversationKey,
+      senderEmail: verdict.sender.email,
       threadId: msg.thread_id,
       inboundRfcId: msg.rfc_message_id,
       inboundReceivedAt: msg.received_at,
@@ -339,6 +340,8 @@ export class Processor {
       if (!text && out.attachments.length) text = ATTACHMENT_ONLY_TEXT;
       res = await this.d.api.reply(this.d.inboxId, id, {
         ...(this.d.identity.from ? { from: this.d.identity.from } : {}),
+        // Set before the item can reach `sending`. Without `to` Mailtrap would use the unchecked Reply-To.
+        to: [{ email: item.senderEmail as string }],
         text,
         ...(out.attachments.length ? { attachments: out.attachments } : {})
       });

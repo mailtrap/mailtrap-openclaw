@@ -18,6 +18,7 @@ async function crashedMidReply(h: ReturnType<typeof makeHarness>, over: Partial<
   await h.ledger.update(m.id, {
     state: "sending",
     conversationKey: m.id,
+    senderEmail: "alex@example.test",
     threadId: m.thread_id,
     inboundRfcId: m.rfc_message_id,
     inboundReceivedAt: m.received_at,
@@ -138,6 +139,24 @@ describe("crash safety", () => {
     await after.runtime.stop();
     expect(after.api.replies).toHaveLength(0);
     expect((await after.ledger.get(m.id))?.state).toBe("done");
+  });
+
+  it("a reply resent after a restart still goes to the checked From address, not to the Reply-To", async () => {
+    let clock = Date.now();
+    const openStore = memoryOpenStore();
+    const before = makeHarness({ openStore, now: () => clock });
+    const m = before.api.add(makeMessage({ reply_to: "else@other.test" }));
+    await before.ledger.enqueue(m.id, "poll");
+    before.api.replyImpl = async () => {
+      throw new Error("socket hang up");
+    };
+    await before.runtime.drain();
+    expect((await before.ledger.get(m.id))?.state).toBe("sending");
+    before.api.replyImpl = undefined;
+    clock += 61_000;
+    const after = makeHarness({ openStore, api: before.api, now: () => clock });
+    expect(await after.processor.reconcile(m.id)).toBe("resent");
+    expect(after.api.replies.map((r) => r.params.to)).toEqual([[{ email: "alex@example.test" }]]);
   });
 
   it("a crash mid-reply in the real flow: reply throws a network error, then the next pass finds the reply in the thread", async () => {

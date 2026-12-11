@@ -151,6 +151,8 @@ A message must pass both layers, or it is dropped and logged with a reason (no r
 
 Automatic replies and bulk or list mail (`Auto-Submitted` other than `no`, `Precedence: bulk|junk|list`, `X-Autoreply`, `X-Autorespond`) are ignored.
 
+Replies always go to the From address that passed this check. A `Reply-To` header is ignored, also a legitimate one, because nothing checked that address.
+
 Limits: DKIM proves the message was signed by the sender's domain, not that it is fresh; a signature that covers only part of the body (`l=` tag) is rejected, but a previously signed message that is replayed to your inbox still verifies. Senders on domains that do not sign with DKIM cannot be used.
 
 ### Reply-only and token scope

@@ -33,6 +33,8 @@ export interface LedgerItem {
   inboundRfcId?: string | null;
   inboundReceivedAt?: string;
   conversationKey?: string;
+  /** The From address that passed the sender check. Replies go here, also when resent after a restart. */
+  senderEmail?: string;
   reply?: PendingReply;
   sendStartedAt?: number;
   sendAttempts?: number;

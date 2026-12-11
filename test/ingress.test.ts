@@ -86,7 +86,7 @@ describe("poll -> ledger -> agent turn -> reply", () => {
     expect(h.turns[0]).toMatchObject({ messageId: m.id, conversationKey: m.id, sender: { email: "alex@example.test", name: "Alex Example" }, body: "Ping" });
     expect(h.api.replies).toHaveLength(1);
     expect(h.api.replies[0]!.messageId).toBe(m.id);
-    expect(h.api.replies[0]!.params).toEqual({ text: "echo: Ping" }); // hosted inbox: no `from`
+    expect(h.api.replies[0]!.params).toEqual({ to: [{ email: "alex@example.test" }], text: "echo: Ping" }); // hosted inbox: no `from`
     const item = await h.ledger.get(m.id);
     expect(item).toMatchObject({ state: "done", sentMessageIds: ["00000000-0000-4000-8000-000000000001"] });
   });
@@ -226,6 +226,15 @@ describe("AccountRuntime", () => {
 });
 
 describe("reply identity", () => {
+  it("replies to the checked From address, not to a different Reply-To", async () => {
+    const h = makeHarness();
+    await pollOnce(h.api, 1001, h.ledger);
+    const m = h.api.add(makeMessage({ reply_to: "Someone Else <else@other.test>" }));
+    await pollOnce(h.api, 1001, h.ledger);
+    await h.runtime.drain();
+    expect(h.api.replies.map((r) => [r.messageId, r.params.to])).toEqual([[m.id, [{ email: "alex@example.test" }]]]);
+  });
+
   it("sends the configured from on a custom-domain inbox, and records both candidate Message-IDs for session joining", async () => {
     const h = makeHarness({ customFrom: "agent@mail.example.test" });
     await pollOnce(h.api, 1001, h.ledger);

@@ -71,6 +71,8 @@ export interface ReplyAttachment {
 
 export interface ReplyParams {
   from?: { email: string; name?: string };
+  /** Left out, Mailtrap sends the reply to the message's `Reply-To`, which nobody checked. */
+  to?: Array<{ email: string; name?: string }>;
   text?: string;
   html?: string;
   attachments?: ReplyAttachment[];
