@@ -275,3 +275,30 @@ describe("the staging folder by its real path", () => {
     expect(run("view_image", { path: join(linkedWorkspace, "media", "inbound", "openclaw-staged-2", "input-b.png") }, email, host)).toMatchObject({ block: true });
   });
 });
+
+describe("N2. the final text is the only reply on email turns", () => {
+  const refused = (result: ReturnType<typeof run>) => {
+    expect(result).toMatchObject({ block: true });
+    expect(result!.blockReason).toMatch(/final answer/);
+    expect(result!.blockReason).toMatch(/message tool isn't used on email/);
+  };
+
+  it("refuses message on email turns, with or without routing fields", () => {
+    refused(run("message", { action: "send", message: "hi" }));
+    refused(run("message", {}));
+    refused(run("message", { action: "send", message: "hi" }, { requester: { channel: "mailtrap" } }));
+    refused(run("message", { action: "send", channel: "mailtrap", target: "alex@example.test", message: "hi" }));
+  });
+
+  it("refuses it through dispatch_action and as a Code Mode nested call", () => {
+    refused(run("dispatch_action", { id: "message", args: { action: "send", message: "hi" } }));
+    refused(run("dispatch_action", { args: { name: "openclaw:core:message", message: "hi" } }));
+    // A nested Code Mode call reaches the hook as its own call, in the same email session.
+    refused(run("message", { action: "send", message: "hi" }, email, { allowCodeMode: () => true }));
+  });
+
+  it("leaves message alone on other channels", () => {
+    expect(run("message", { action: "send", message: "hi" }, telegram)).toBeUndefined();
+    expect(run("message", { action: "send", channel: "telegram", target: "1" }, telegram)).toBeUndefined();
+  });
+});

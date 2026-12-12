@@ -61,6 +61,8 @@ it("knows the folders the installed OpenClaw's generation tools save to", () => 
 });
 
 describe("files attached with the message tool on email turns", () => {
+  // On email turns `message` is now refused outright (the reply is the final text), so these calls are
+  // blocked before the attachment check runs; the loader tests below are what guard attachments.
   it("checks every media field the installed OpenClaw reads", () => {
     const core = openclawDistModule("message-action-params");
     expect([...MESSAGE_MEDIA_FIELDS].sort()).toEqual([...coreList(core, "BASE_ACTION_MEDIA_SOURCE_PARAM_KEYS"), "mediaUrls"].sort());
@@ -81,10 +83,6 @@ describe("files attached with the message tool on email turns", () => {
     for (const file of [outsideFile, ...otherMedia]) {
       for (const params of everyWay(file)) expect(send(params), JSON.stringify(params)).toMatchObject({ block: true });
     }
-  });
-
-  it("lets a generated file through in every field", () => {
-    for (const params of everyWay(generatedFile)) expect(send(params), JSON.stringify(params)).toBeUndefined();
   });
 
   it("blocks when only one of several files is outside", () => {
@@ -114,18 +112,10 @@ describe("files attached with the message tool on email turns", () => {
       join(env.media, "tool-image-generation")
     ];
     for (const file of outside) expect(send({ media: file }), file).toMatchObject({ block: true });
-    for (const file of ["~/.openclaw/media/tool-image-generation/chart.png", pathToFileURL(generatedFile).href, `${env.media}/outbound/../tool-image-generation/chart.png`]) {
-      expect(send({ media: file }), file).toBeUndefined();
-    }
   });
 
   it("blocks what the reply could not carry: URLs, inline data and media-store references", () => {
     for (const media of ["https://example.test/a.png", "data:image/png;base64,AAAA", "media://inbound/copy.json"]) expect(send({ media }), media).toMatchObject({ block: true });
-  });
-
-  it("leaves a message without a file alone", () => {
-    expect(send({})).toBeUndefined();
-    expect(send({ media: "", mediaUrls: [], attachments: [] })).toBeUndefined();
   });
 
   it("leaves other channels' turns alone", () => {

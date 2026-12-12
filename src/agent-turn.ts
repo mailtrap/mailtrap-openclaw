@@ -198,6 +198,10 @@ export function createAgentTurnRunner(opts: AgentTurnOptions): RunAgentTurn {
         },
         replyPipeline,
         replyOptions: {
+          // Email gets one reply, built from what reaches `deliver`. Without this, a harness default of
+          // "message_tool" (the Codex harness on direct chats) keeps the final text private, and a turn
+          // that answers without calling `message` sends the sender nothing.
+          sourceReplyDeliveryMode: "automatic",
           onModelSelected,
           onAgentRunStart: markStarted,
           onPreparedAgentRunStart: markStarted,

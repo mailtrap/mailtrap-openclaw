@@ -130,7 +130,8 @@ describe("Mailtrap MCP allow list on email turns", () => {
 
   it("blocks a Mailtrap tool named like the reply tool, which is not on the list", () => {
     for (const toolName of spellings("message")) expect(guardToolCall({ toolName, params: { text: "hi" } }, email), toolName).toMatchObject({ block: true });
-    expect(guardToolCall({ toolName: "message", params: { text: "hi" } }, email)).toBeUndefined();
+    // OpenClaw's own `message` is refused too on email turns, for its own reason: the reply is the final text.
+    expect(guardToolCall({ toolName: "message", params: { text: "hi" } }, email)!.blockReason).toMatch(/final answer/);
   });
 
   it("blocks other servers' tools too, and leaves other channels' turns alone", () => {

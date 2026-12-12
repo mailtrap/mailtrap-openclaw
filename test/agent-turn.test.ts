@@ -5,6 +5,7 @@ import { TURN_ADMISSION_WAIT_MS, TURN_OUTCOME_WAIT_MS, TurnAbortedError, TurnNot
 import { guardToolCall, isEmailSessionKey } from "../src/tool-policy.js";
 import { makeHarness } from "./helpers/harness.js";
 import { makeMessage } from "./helpers/memory.js";
+import { openclawDistFunction } from "./helpers/openclaw-dist.js";
 import { makeTurnHost, realTurnHost } from "./helpers/turn-host.js";
 
 const input = {
@@ -58,6 +59,24 @@ describe("session key, real routing functions", () => {
 });
 
 describe("agent turn runner", () => {
+  it("asks core to deliver the agent's final text, so a turn that never calls `message` still answers", async () => {
+    let plan: Record<string, any> | undefined;
+    const host = makeTurnHost(async (p) => {
+      plan = p;
+      await (p as any).delivery.deliver({ text: "final text" });
+    });
+    await createAgentTurnRunner({ cfg: {}, accountId: "default", host, onError: () => {} })(input);
+    expect(plan!.replyOptions.sourceReplyDeliveryMode).toBe("automatic");
+    // Core's own policy: a harness default of "message_tool" (the Codex harness on direct chats) keeps the
+    // final text private unless the dispatch asks for automatic delivery, which also wins over messages.visibleReplies.
+    const policy = await openclawDistFunction<(p: Record<string, unknown>) => { sourceReplyDeliveryMode: string }>("source-reply-delivery-mode", "resolveSourceReplyVisibilityPolicy");
+    const ctx = { ChatType: "direct", Provider: "mailtrap", Surface: "mailtrap" };
+    expect(policy({ cfg: {}, ctx, messageToolAvailable: true, defaultVisibleReplies: "message_tool" }).sourceReplyDeliveryMode).toBe("message_tool_only");
+    for (const cfg of [{}, { messages: { visibleReplies: "message_tool" } }]) {
+      expect(policy({ cfg, ctx, messageToolAvailable: true, defaultVisibleReplies: "message_tool", requested: plan!.replyOptions.sourceReplyDeliveryMode }).sourceReplyDeliveryMode).toBe("automatic");
+    }
+  });
+
   it("collects a file given in both mediaUrls and mediaUrl once", async () => {
     const stored = "/media/mailtrap/summary---0b9e8c3e-6f1d-4c52-9a7e-1d2f3a4b5c6d.txt";
     const host = makeTurnHost(async (p) => {

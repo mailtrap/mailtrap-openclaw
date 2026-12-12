@@ -109,15 +109,11 @@ describe("tool deny under the Codex harness", () => {
   describe("message tool", () => {
     const call = (params: unknown, ctx: Parameters<typeof guardToolCall>[1] = email) => guardToolCall({ toolName: "message", params }, ctx);
 
-    it("is never denied outright", () => {
-      expect(call({ action: "send", text: "hi" })).toBeUndefined();
-      expect(call(undefined)).toBeUndefined();
-      expect(call({ action: "send", text: "hi" }, { requester: { channel: "mailtrap" } })).toBeUndefined();
-    });
-
-    it("accepts this conversation's own routing", () => {
-      expect(call({ action: "send", channel: "mailtrap", target: "Alex@Example.test", accountId: "default", text: "x" })).toBeUndefined();
-      expect(call({ action: "send", targets: ["alex@example.test"], text: "x" })).toBeUndefined();
+    it("is refused on email turns, where the reply is the agent's final text", () => {
+      expect(call({ action: "send", text: "hi" })).toMatchObject({ block: true });
+      expect(call(undefined)).toMatchObject({ block: true });
+      expect(call({ action: "send", text: "hi" }, { requester: { channel: "mailtrap" } })).toMatchObject({ block: true });
+      expect(call({ action: "send", channel: "mailtrap", target: "Alex@Example.test", accountId: "default", text: "x" })).toMatchObject({ block: true });
     });
 
     it("blocks another channel, target, account or conversation", () => {

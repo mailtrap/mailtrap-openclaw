@@ -116,16 +116,15 @@ export function resolveEmailToolPolicy(): { deny: string[] } {
  * else is blocked, including a tool that a later OpenClaw, another plugin or another MCP server
  * adds. Names as OpenClaw registers them, checked against the installed package in
  * test/allow-list.test.ts, and matched exactly: another plugin's `web-search` is not `web_search`.
- * Some of them get a parameter check as well: `message` (routing and attachments), `exec` (no shell
- * command, and Code Mode only where `allowCodeMode` is on), `dispatch_action` (the tool it calls),
- * and the tools that open media files (`MEDIA_INPUT_FIELDS`). Left out because they start model
+ * Some of them get a parameter check as well: `exec` (no shell command, and Code Mode only where
+ * `allowCodeMode` is on), `dispatch_action` (the tool it calls), and the tools that open media files
+ * (`MEDIA_INPUT_FIELDS`). `message` is left out: on email turns the reply is the agent's final text,
+ * and `checkCall` refuses `message` with its own reason. Left out because they start model
  * turns on their own: the tools that set or change a goal (OpenClaw keeps pursuing an active goal
  * after every turn) and `image_generate`, `video_generate` and `music_generate` (OpenClaw wakes the
  * session for a new turn when one finishes in the background, and that turn can generate again).
  */
 export const ALLOWED_TOOLS = [
-  // the reply
-  "message",
   // tool plumbing
   "tool_search",
   "tool_describe",
@@ -423,6 +422,12 @@ export function guardToolCall(
 }
 
 function checkCall(toolName: string, params: unknown, ctx: Parameters<typeof guardToolCall>[1], host: GuardHost, dispatched: boolean): GuardResult {
+  // The reply is the agent's final text (agent-turn.ts asks for automatic delivery). OpenClaw would send a
+  // `message` call through the channel's outbound path, which this channel doesn't have, and lose the text.
+  // So the routing and attachment checks for `message` further down no longer run on email turns.
+  if (toolName === "message") {
+    return { block: true, blockReason: "On email turns the reply is your final answer: write it as your final text. The message tool isn't used on email." };
+  }
   if (!isAllowedToolName(toolName) || (dispatched && toolName === "dispatch_action")) {
     return { block: true, blockReason: "Mailtrap email turns can use only a short list of tools: the reply, Mailtrap reads, web search, read-only skills and memory, and media tools. This one is not on it. Answer in your reply text instead." };
   }
