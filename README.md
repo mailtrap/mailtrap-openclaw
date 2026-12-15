@@ -1,6 +1,6 @@
 # Mailtrap for OpenClaw
 
-An [OpenClaw](https://openclaw.ai) plugin that gives your agent [Mailtrap](https://mailtrap.io): it can send email, use templates, manage contacts, and read Inbound and Sandbox inboxes. Since 0.2.0 people can also email the agent and get a reply (the [email channel](#email-channel)).
+An [OpenClaw](https://openclaw.ai) plugin that gives your agent [Mailtrap](https://mailtrap.io): it can send email, use templates, manage contacts, and read Inbound and Sandbox inboxes. People can also email the agent and get a reply (the [email channel](#email-channel)).
 
 The package carries three things:
 
@@ -228,11 +228,14 @@ Checks:
 
 ## Releasing
 
-Bump `version` in both `package.json` and `openclaw.plugin.json` in the PR. When the PR is merged to `main`, [`publish.yml`](.github/workflows/publish.yml) checks whether that version is on ClawHub. If not, it runs `npm run gate` and publishes the gate's tarball, waiting for ClawHub's security scan; a failed scan fails the job. A merge without a bump publishes nothing. ClawHub rejects a version that already exists.
+Publish the tarball, not the folder. Publishing a folder runs `npm pack --ignore-scripts`, which skips `prepack` and ships no `dist/`.
 
-It publishes the tarball, not the folder: publishing a folder runs `npm pack --ignore-scripts`, which skips `prepack` and ships no `dist/`.
-
-The workflow needs a ClawHub API token for the `mailtrap` owner, stored as the `CLAWHUB_TOKEN` secret in the GitHub environment `clawhub`. Ideally the environment has a required reviewer, so each publish waits for approval.
+```bash
+npm run gate
+clawhub package publish ./mailtrap-openclaw-0.1.0.tgz --family code-plugin \
+  --owner mailtrap --source-repo mailtrap/mailtrap-openclaw \
+  --source-commit <sha> --source-ref main --wait
+```
 
 ## License
 

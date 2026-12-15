@@ -5,7 +5,7 @@
   ],
   "name": "Mailtrap",
   "description": "Mailtrap skills, MCP server and an email channel: send email, use templates, manage contacts, read Inbound and Sandbox inboxes, and let people email the agent.",
-  "version": "0.2.0",
+  "version": "0.1.0",
   "configSchema": {
     "type": "object",
     "additionalProperties": false,
