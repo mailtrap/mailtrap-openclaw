@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import { resolveUserPath } from "openclaw/plugin-sdk/account-resolution";
 import { getMediaDir } from "openclaw/plugin-sdk/media-runtime";
 import { resolveAgentConfig } from "openclaw/plugin-sdk/agent-scope-runtime";
-import { generatedMediaRoots, inside } from "./attachments.js";
+import { RECEIVED_MEDIA_FOLDER, generatedMediaRoots, inside } from "./attachments.js";
 import { CHANNEL_ID } from "./config.js";
 
 /** Key of the MCP server in openclaw.plugin.json. OpenClaw exposes its tools as `<key>__<tool>`. */
@@ -283,11 +283,23 @@ function realDir(dir: string): string | undefined {
   }
 }
 
-/** True when a media source is inside OpenClaw's media directory. */
-function isOwnMedia(source: string): boolean {
+/** True when a media source is a file inside one of `roots`. */
+function isInside(roots: string[], source: string): boolean {
   const real = realMediaPath(source);
-  const root = real && realDir(getMediaDir());
-  return !!real && !!root && inside(root, real);
+  if (!real) return false;
+  return roots.some((root) => {
+    const dir = realDir(root);
+    return !!dir && inside(dir, real);
+  });
+}
+
+/**
+ * True when a media source is an email attachment this channel saved or media OpenClaw generated. The
+ * rest of the media directory, `media://inbound/` included, holds other channels' and sessions' files.
+ */
+function isOwnMedia(source: string): boolean {
+  const mediaDir = getMediaDir();
+  return isInside([join(mediaDir, RECEIVED_MEDIA_FOLDER), ...generatedMediaRoots(mediaDir)], source);
 }
 
 /**
@@ -306,14 +318,14 @@ function isStagedInput(source: string, workspaceDir: string | undefined): boolea
 }
 
 /**
- * True when a tool that opens media files is given one from outside OpenClaw's media directory. The
+ * True when a tool that opens media files is given one that is not an email attachment or generated media. The
  * agent could otherwise read a private file; a remote URL can
  * carry data out. Prefixes are dropped as OpenClaw drops them: a leading `@` (not for `pdf`) and `MEDIA:`.
  */
 function opensForeignFile(tool: string, params: unknown, workspaceDir: string | undefined): boolean {
   return mediaSources(params, MEDIA_INPUT_FIELDS[tool] ?? []).some((given) => {
     const source = (tool === "pdf" ? given : given.replace(/^@\s*/, "")).replace(/^MEDIA\s*:\s*(?!\/\/)/i, "");
-    return !source.startsWith("media://inbound/") && !isOwnMedia(source) && !isStagedInput(source, workspaceDir);
+    return !isOwnMedia(source) && !isStagedInput(source, workspaceDir);
   });
 }
 
@@ -375,13 +387,7 @@ function messageAttachesForeignFile(params: unknown): boolean {
     ...mediaSources(params, MESSAGE_MEDIA_FIELDS),
     ...(Array.isArray(attachments) ? attachments.flatMap((a) => mediaSources(a, ATTACHMENT_MEDIA_FIELDS)) : [])
   ];
-  return sources.some((source) => {
-    const real = realMediaPath(source);
-    return !real || !generatedMediaRoots(getMediaDir()).some((root) => {
-      const dir = realDir(root);
-      return !!dir && inside(dir, real);
-    });
-  });
+  return sources.some((source) => !isInside(generatedMediaRoots(getMediaDir()), source));
 }
 
 type GuardResult = { block: true; blockReason: string } | undefined;
@@ -400,7 +406,7 @@ export interface GuardHost {
  * normalized name, see `normalizeToolName`). Of the allowed tools it also blocks a `message` call
  * aimed at another conversation or attaching a file that OpenClaw did not generate, an `exec` that
  * carries a shell command, a `dispatch_action` whose tool would be blocked, and a media tool given
- * a file from outside OpenClaw's media directory or the turn's staged attachments. Either match
+ * a file that is neither an email attachment nor generated media. Either match
  * identifies an email turn: the email session key, or the host's `ctx.requester.channel` (set for
  * message turns); a `channelId` equal to the channel name is kept as a harmless third.
  */
@@ -444,7 +450,7 @@ function checkCall(toolName: string, params: unknown, ctx: Parameters<typeof gua
   if (name && name in MEDIA_INPUT_FIELDS) {
     const agentId = ctx.agentId ?? /^agent:([^:]+):/i.exec(ctx.sessionKey ?? "")?.[1];
     if (opensForeignFile(name, params, agentId ? host.workspaceDir?.(agentId.toLowerCase()) : undefined)) {
-      return { block: true, blockReason: "Mailtrap email turns may open only files from OpenClaw's media directory, such as this email's attachments or media a tool generated. Other files and web addresses are not available." };
+      return { block: true, blockReason: "Mailtrap email turns may open only email attachments and media that OpenClaw's tools generated. Other files and web addresses are not available." };
     }
   }
   if (name === "dispatch_action") {

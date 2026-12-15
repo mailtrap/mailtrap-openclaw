@@ -100,13 +100,17 @@ export async function fetchAttachments(msg: InboundMessage, d: InboundAttachment
  * Folders of OpenClaw's media directory that its image, music, video and speech tools save to.
  * Compared with the installed OpenClaw in test/message-media.test.ts. The rest of the media
  * directory holds files from elsewhere: `outbound` the copies OpenClaw makes of any local file a
- * reply names, `inbound` what senders attached, `tool-file-transfer` files from paired devices.
+ * reply names, `inbound` what people sent through other channels, `tool-file-transfer` files from
+ * paired devices. This channel's own attachments are in `RECEIVED_MEDIA_FOLDER`.
  */
 export const GENERATED_MEDIA_FOLDERS = ["tool-image-generation", "tool-music-generation", "tool-video-generation", "tool-speech-synthesis"] as const;
 
 export function generatedMediaRoots(mediaDir: string): string[] {
   return GENERATED_MEDIA_FOLDERS.map((folder) => join(mediaDir, folder));
 }
+
+/** Folder of OpenClaw's media directory that this channel saves email attachments to. */
+export const RECEIVED_MEDIA_FOLDER = "mailtrap";
 
 export interface OutboundDeps {
   /** Directories that hold media OpenClaw generated. Nothing outside them is ever attached. */

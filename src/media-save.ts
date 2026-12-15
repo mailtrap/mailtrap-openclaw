@@ -1,4 +1,5 @@
 import { saveMediaBuffer } from "openclaw/plugin-sdk/media-store";
+import { RECEIVED_MEDIA_FOLDER } from "./attachments.js";
 
 type SaveFn = typeof saveMediaBuffer;
 
@@ -12,6 +13,6 @@ export async function saveInboundMedia(
   info: { filename: string; contentType?: string; maxBytes: number },
   save: SaveFn = saveMediaBuffer
 ): Promise<{ path: string; contentType?: string }> {
-  const saved = await save(buf, info.contentType, "mailtrap", info.maxBytes, info.filename);
+  const saved = await save(buf, info.contentType, RECEIVED_MEDIA_FOLDER, info.maxBytes, info.filename);
   return { path: saved.path, contentType: saved.contentType };
 }
