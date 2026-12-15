@@ -189,6 +189,12 @@ export function normalizeToolName(name: string): string {
 
 const allowed = new Set<string>(ALLOWED_TOOLS);
 
+/** Codex puts `openclaw` or `openclaw_direct` directly in front of most tool names it gets from OpenClaw, plugin tools included. A name not on the list is kept as it is. */
+function withoutCodexNamespace(name: string): string {
+  const bare = name.replace(/^openclaw(_direct)?/, "");
+  return allowed.has(bare) ? bare : name;
+}
+
 const allowedMcp = new Set(ALLOWED_MCP_TOOLS.map((t) => normalizeToolName(t)));
 
 /** A tool of the Mailtrap MCP server, in either harness spelling. Checked on the raw name: `normalizeToolName` strips the prefix. */
@@ -420,11 +426,12 @@ export function guardToolCall(
   const account = emailKeyParts(ctx.sessionKey)?.account;
   const codeMode = account !== undefined && host.allowCodeMode?.(account) === true;
   if (codeMode && event.toolName === CODE_MODE_WAIT_TOOL) return undefined;
-  if (event.toolName === EXEC_TOOL && event.toolKind === CODE_MODE_EXEC_TOOL_KIND) {
+  const toolName = withoutCodexNamespace(event.toolName);
+  if (toolName === EXEC_TOOL && event.toolKind === CODE_MODE_EXEC_TOOL_KIND) {
     if (codeMode) return undefined;
     return { block: true, blockReason: "Mailtrap email turns can't use OpenClaw's Code Mode: it is off for this email channel. Answer the email in plain text in your reply. The owner can turn Code Mode off for this agent (tools.codeMode: false) or allow it on email turns (allowCodeMode)." };
   }
-  return checkCall(event.toolName, event.params, ctx, host, false);
+  return checkCall(toolName, event.params, ctx, host, false);
 }
 
 function checkCall(toolName: string, params: unknown, ctx: Parameters<typeof guardToolCall>[1], host: GuardHost, dispatched: boolean): GuardResult {

@@ -22,6 +22,25 @@ describe("tool deny under the Codex harness", () => {
     for (const t of ["spawn_agent", "send_input", "send_message", "followup_task", "resume_agent", "conversations_send", "conversations_turn", "conversations_list", "sessions_send", "sessions_spawn", "sessions"]) blocked(t);
   });
 
+  // Seen live on Codex: its hook joins the namespace and the tool name without a separator. The
+  // Codex harness is not in the openclaw npm package, so the prefix can't be pinned against it here.
+  it("knows OpenClaw's own tools by their Codex names and keeps their rules", () => {
+    const run = (toolName: string, params: unknown, toolKind?: string) => guardToolCall({ toolName, params, toolKind }, email);
+    for (const t of ["openclawtts", "openclawmemory_search", "openclawskills_read", "openclaw_directsessions_yield"]) allowed(t);
+    for (const prefix of ["openclaw", "openclaw_direct"]) {
+      for (const t of ["read", "secrets", "message", "wait"]) blocked(prefix + t);
+      expect(run(`${prefix}exec`, { command: "ls" })).toMatchObject({ block: true });
+      expect(run(`${prefix}exec`, { code: "1" }, "code_mode_exec")).toMatchObject({ block: true });
+      expect(run(`${prefix}dispatch_action`, { id: "secrets" })).toMatchObject({ block: true });
+      allowed(`${prefix}secrets`, { sessionKey: "agent:main:main" });
+    }
+  });
+
+  it("accepts no other spelling of the Codex prefix", () => {
+    for (const t of ["openclaw", "openclaw_direct", "openclaw__pdf", "openclaw_pdf", "openclaw.pdf", "mcp__openclaw__pdf", "mcp__openclawpdf", "OpenClawpdf", "openclawPDF", "openclawweb-search", "openclawopenclawpdf", "openclawmailtrap__list-templates", "mcp__web_search", "WEB_SEARCH"]) blocked(t);
+    expect(guardToolCall({ toolName: "dispatch_action", params: { id: "openclawtts" } }, email)).toMatchObject({ block: true });
+  });
+
   it("leaves read tools and other sessions alone", () => {
     allowed("mcp__mailtrap__list_templates");
     allowed("mcp__mailtrap__send_sandbox_email");

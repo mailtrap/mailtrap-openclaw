@@ -94,6 +94,18 @@ describe("tools that open media files on email turns", () => {
     }
   });
 
+  it("checks the file under the names Codex gives these tools", () => {
+    for (const prefix of ["openclaw", "openclaw_direct"]) {
+      for (const [tool, params] of everyWay(received)) expect(run(prefix + tool, params), prefix + tool).toBeUndefined();
+      for (const source of [secret, join(env.media, "inbound", "scan.png"), "https://example.test/a.png"]) {
+        for (const [tool, params] of everyWay(source)) {
+          expect(run(prefix + tool, params), `${prefix}${tool} ${source}`).toMatchObject({ block: true });
+          expect(run(prefix + tool, params, telegram), `${prefix}${tool} ${source}`).toBeUndefined();
+        }
+      }
+    }
+  });
+
   it("blocks the call when only one of several files is outside", () => {
     expect(run("pdf", { pdf: received, pdfs: [generated, secret] })).toMatchObject({ block: true });
     expect(run("view_image", { path: received, paths: [generated, secret] })).toMatchObject({ block: true });
