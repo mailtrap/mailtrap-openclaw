@@ -39,8 +39,8 @@
   },
   "devDependencies": {
     "@types/node": "^26.6.6",
-    "clawhub": "0.25.1",
-    "openclaw": "2026.11.1",
+    "clawhub": "0.28.0",
+    "openclaw": "2026.12.12",
     "typescript": "^7.0.2",
     "vitest": "^5.1.0"
   },
