@@ -157,12 +157,15 @@ jobs:
 
       # inspect exits 0 for a published version and 1 with "Version not found" for a missing one.
       # Any other failure also exits 1, so the message tells an outage apart from "not published".
+      # A version that failed or is still in ClawHub's checks exists too, so the error names its
+      # scan status: only "clean" means users can install it.
       - name: Check ClawHub release
         env:
           VERSION: ${{ needs.detect.outputs.version }}
         run: |
           if output=$(npx --no-install clawhub package inspect @mailtrap/openclaw --version "$VERSION" --json 2>&1); then
-            echo "::error::@mailtrap/openclaw@$VERSION is already published to ClawHub"
+            scan=$(jq -r '.version.verification.scanStatus // "unknown"' <<< "$output" 2>/dev/null || echo unknown)
+            echo "::error::@mailtrap/openclaw@$VERSION is already on ClawHub (scan status: $scan)"
             exit 1
           elif [[ "$output" != *"Version not found"* ]]; then
             echo "$output" >&2
