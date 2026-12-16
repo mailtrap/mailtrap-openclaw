@@ -1,0 +1,192 @@
+# Publishes the release drafted by draft-release.yml. Runs when the release PR lands on main
+# (or manually, as a fallback / dry run): detects the newest unreleased CHANGELOG.md version,
+# runs the release gate and packs the tarball without any publishing rights, then publishes that
+# tarball to ClawHub from the `release` environment and un-drafts the GitHub Release, which
+# creates the tag.
+name: Release
+on:
+  push:
+    branches: [main]
+    paths: [CHANGELOG.md]
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Dry run: detect the release, run the gate and pack, but do not publish"
+        required: false
+        type: boolean
+        default: false
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  detect:
+    name: Detect pending release
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      version: ${{ steps.pending.outputs.version }}
+      tag: ${{ steps.pending.outputs.tag }}
+      pending: ${{ steps.pending.outputs.pending }}
+      go: ${{ steps.decide.outputs.go }}
+    steps:
+      - name: Refuse to release from a non-default branch
+        env:
+          REF: ${{ github.ref }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          if [ "$REF" != "refs/heads/$DEFAULT_BRANCH" ]; then
+            echo "::error::Releases must run from $DEFAULT_BRANCH, got $REF"
+            exit 1
+          fi
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Resolve pending release
+        id: pending
+        uses: railsware/github-actions/resolve-pending-release@master
+
+      # push: skip quietly when nothing is pending (an ordinary CHANGELOG edit).
+      # dispatch: a real run needs an unreleased version; a dry run doesn't. detect can't see drafts
+      # (read-only token), so the publish job confirms the draft after approval.
+      - name: Decide
+        id: decide
+        env:
+          EVENT: ${{ github.event_name }}
+          PENDING: ${{ steps.pending.outputs.pending }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          echo "pending=$PENDING dry_run=$DRY_RUN"
+          if [ "$DRY_RUN" = "true" ] && [ "$PENDING" != "true" ]; then
+            echo "::warning::The top CHANGELOG.md version is already released, so this dry run doesn't exercise detection"
+          fi
+          if [ "$PENDING" = "true" ] || [ "$DRY_RUN" = "true" ]; then
+            echo "go=true" >> "$GITHUB_OUTPUT"
+          elif [ "$EVENT" = "workflow_dispatch" ]; then
+            echo "::error::The top CHANGELOG.md version is already released; run Draft OpenClaw Release first"
+            exit 1
+          else
+            echo "Nothing to release"
+            echo "go=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  build:
+    name: Gate and pack
+    needs: detect
+    if: needs.detect.outputs.go == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .tool-versions
+          package-manager-cache: false
+
+      - name: Check versions match CHANGELOG.md
+        env:
+          EXPECTED: ${{ needs.detect.outputs.version }}
+        run: |
+          status=0
+          check() {
+            if [ "$2" != "$EXPECTED" ]; then
+              echo "::error::$1 is $2 but CHANGELOG.md is $EXPECTED"
+              status=1
+            fi
+          }
+          check package.json "$(jq -r .version package.json)"
+          check openclaw.plugin.json "$(jq -r .version openclaw.plugin.json)"
+          exit "$status"
+
+      # The gate ends with an offline ClawHub dry-run publish of the same tarball, so the publish
+      # job's arguments are exercised before anyone approves, even for a released version.
+      - name: Install and run the release gate
+        env:
+          VERSION: ${{ needs.detect.outputs.version }}
+        run: |
+          npm ci
+          npm run gate
+          mkdir dist-pack
+          mv "mailtrap-openclaw-$VERSION.tgz" dist-pack/
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: package
+          path: dist-pack/
+          if-no-files-found: error
+
+  release:
+    name: Publish
+    needs: [detect, build]
+    if: ${{ !inputs.dry_run }}
+    runs-on: ubuntu-latest
+    # --wait below waits up to 30 minutes for ClawHub's checks
+    timeout-minutes: 40
+    environment: release
+    permissions:
+      contents: write # edit and un-draft the release
+      id-token: write # ClawHub trusted publishing
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: package
+          path: dist-pack/
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .tool-versions
+          package-manager-cache: false
+
+      # The clawhub CLI and everything it loads come from the reviewed package-lock.json. Install
+      # scripts stay off, so only clawhub runs code in a job that can mint a publish token.
+      - name: Install the locked clawhub CLI
+        run: npm ci --ignore-scripts --no-audit --no-fund
+
+      # inspect exits 0 for a published version and 1 with "Version not found" for a missing one.
+      # Any other failure also exits 1, so the message tells an outage apart from "not published".
+      - name: Check ClawHub release
+        env:
+          VERSION: ${{ needs.detect.outputs.version }}
+        run: |
+          if output=$(npx --no-install clawhub package inspect @mailtrap/openclaw --version "$VERSION" --json 2>&1); then
+            echo "::error::@mailtrap/openclaw@$VERSION is already published to ClawHub"
+            exit 1
+          elif [[ "$output" != *"Version not found"* ]]; then
+            echo "$output" >&2
+            echo "::error::Failed to check whether @mailtrap/openclaw@$VERSION is on ClawHub"
+            exit 1
+          fi
+
+      - name: Check GitHub release
+        uses: railsware/github-actions/check-sdk-github-release@master
+        with:
+          tag: ${{ needs.detect.outputs.tag }}
+
+      # With id-token: write the CLI exchanges the GitHub OIDC token for a short-lived ClawHub
+      # publish token; no stored secret.
+      - name: Publish to ClawHub
+        env:
+          VERSION: ${{ needs.detect.outputs.version }}
+        run: |
+          npx --no-install clawhub package publish "./dist-pack/mailtrap-openclaw-$VERSION.tgz" \
+            --family code-plugin --owner mailtrap --source-repo "$GITHUB_REPOSITORY" \
+            --source-commit "$GITHUB_SHA" --source-ref main --wait
+
+      - name: Publish GitHub release
+        uses: railsware/github-actions/publish-github-release@master
+        with:
+          tag: ${{ needs.detect.outputs.tag }}
+          target: ${{ github.sha }}
