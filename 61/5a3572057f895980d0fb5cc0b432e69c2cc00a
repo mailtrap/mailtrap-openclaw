@@ -1,0 +1,27 @@
+README.md
+  s_ec34ac3a60d3d3::t_ba42916b12ba52 130-132,134
+.github/workflows/release.yml
+  s_ec34ac3a60d3d3::t_7a817a0add74dc 1-192
+.github/workflows/draft-release.yml
+  s_ec34ac3a60d3d3::t_4db3b01c6147d3 1-101
+.tool-versions
+  s_ec34ac3a60d3d3::t_40266ec9fa43cc 1
+CHANGELOG.md
+  s_ec34ac3a60d3d3::t_2fabf93fbb6d16 1-5
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "615a3572057f895980d0fb5cc0b432e69c2cc00a",
+  "prompts": {},
+  "sessions": {
+    "s_ec34ac3a60d3d3": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "a4b43863-9c53-4043-a961-72490d11c8b4",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Igor Dobryn <igor.dobryn@railsware.com>"
+    }
+  }
+}
