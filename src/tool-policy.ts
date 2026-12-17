@@ -481,5 +481,5 @@ export function codeModeWarning(cfg: unknown, agentId: string): string {
   const text =
     "mailtrap: allowCodeMode is on, so email can now steer code that OpenClaw runs in Code Mode. Tool calls made from that code are still limited by the email allow list.";
   if (executor === "quickjs") return text;
-  return `${text} Agent "${agentId}" runs Code Mode with the node executor, and node:vm is not a security boundary: set tools.codeMode.executor: "quickjs" for this agent (agents.list[].tools.codeMode) or globally, or turn allowCodeMode off.`;
+  return `${text} Agent "${agentId}" runs Code Mode with the node executor, and node:vm is not a security boundary: set tools.codeMode.executor: "quickjs" for this agent (agents.entries.${agentId}.tools.codeMode) or globally, or turn allowCodeMode off.`;
 }

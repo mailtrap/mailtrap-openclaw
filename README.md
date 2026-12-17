@@ -98,7 +98,7 @@ The channel id is `mailtrap`. Someone emails your Inbound address, the agent ans
 
 ### Set up (automatic part first)
 
-1. Create an Inbound inbox in Mailtrap (hosted `...@inbound-mailtrap.io`, or a custom domain). Note its ID.
+1. Create an Inbound inbox in Mailtrap (hosted `...@inbound-mailtrap.io`, or a custom domain). Note its ID. The channel doesn't work with EU accounts (`eu.mailtrap.io`) yet.
 2. Add the channel to `openclaw.json`:
 
    ```json5
@@ -114,7 +114,7 @@ The channel id is `mailtrap`. Someone emails your Inbound address, the agent ans
    }
    ```
 
-3. Decide about Code Mode. OpenClaw turns Code Mode on by itself for the models whose catalog entry prefers it (`tools.codeMode` defaults to `"auto"`). Email turns refuse Code Mode by default, so on such a model the agent that answers email could only reply in plain text. Either set `tools.codeMode: false` for that agent (`agents.list[].tools.codeMode`; recommended), or set `allowCodeMode: true` on the channel and accept the risk described under "Reply-only and token scope".
+3. Decide about Code Mode. OpenClaw turns Code Mode on by itself for the models whose catalog entry prefers it (`tools.codeMode` defaults to `"auto"`). Email turns refuse Code Mode by default, so on such a model the agent that answers email could only reply in plain text. Either set `tools.codeMode: false` for that agent (`agents.entries.<id>.tools.codeMode`; recommended), or set `allowCodeMode: true` on the channel and accept the risk described under "Reply-only and token scope".
 4. Restart the gateway: `openclaw gateway restart`. The channel polls the inbox every 30 seconds. Mail that was already in the inbox at the first start is ignored.
 5. Optional, faster and lighter: receive by webhook. Expose the gateway over https (for example `cloudflared tunnel --url http://localhost:<port>`), put an account-level token in `MAILTRAP_API_TOKEN` and the account id in `MAILTRAP_ACCOUNT_ID`, then run:
 
