@@ -39,7 +39,7 @@ let otherMedia: string[];
 beforeAll(() => {
   env = tempOpenclawHome();
   const { home, state, media } = env;
-  for (const dir of [...GENERATED_MEDIA_FOLDERS, "outbound", "inbound", "tool-file-transfer"]) mkdirSync(join(media, dir));
+  for (const dir of [...GENERATED_MEDIA_FOLDERS, "outbound", "inbound", "tool-file-transfer", "tool-output-images"]) mkdirSync(join(media, dir));
   mkdirSync(join(state, "workspace"));
   mkdirSync(join(home, "projects"));
   generatedFile = join(media, "tool-image-generation", "chart.png");
@@ -169,6 +169,17 @@ describe("files OpenClaw delivers with the reply", () => {
       }
     });
   }
+
+  it("leaves off an image a Codex tool showed the agent, without a note to the sender", async () => {
+    // The folder name comes from the Codex harness in OpenClaw's Docker image; the npm package doesn't carry it.
+    const viewed = join(env.media, "tool-output-images", "codex-tool-output-image-2---0b9e8c3e-6f1d-4c52-9a7e-1d2f3a4b5c6d.png");
+    const speech = join(env.media, "tool-speech-synthesis", "voice.mp3");
+    writeFileSync(viewed, "VIEWED");
+    writeFileSync(speech, "speech");
+    const sent = await answer({ text: "Here it is.", mediaUrls: [speech, viewed], mediaUrl: speech });
+    expect(sent.text).toBe("Here it is.");
+    expect(sent.attachments).toEqual([expect.objectContaining({ filename: "voice.mp3" })]);
+  });
 
   it("leaves off the sender's own attachment, a file from a device and a link out of a generation folder", async () => {
     const files = [...otherMedia, ...["link.json", "link-inside.json"].map((f) => join(env.media, "tool-image-generation", f))];

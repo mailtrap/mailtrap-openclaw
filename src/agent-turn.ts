@@ -1,3 +1,4 @@
+import { isToolViewImage } from "./attachments.js";
 import { TURN_ADMISSION_WAIT_MS, TURN_OUTCOME_WAIT_MS, TurnAbortedError, TurnNotRunError, TurnOutcomeUnknownError, type RunAgentTurn } from "./processor.js";
 
 export const CHANNEL = "mailtrap";
@@ -187,7 +188,7 @@ export function createAgentTurnRunner(opts: AgentTurnOptions): RunAgentTurn {
             const p = host.normalizeReplyPayload(payload);
             if (p.text?.trim()) texts.push(p.text.trim());
             for (const url of [...(p.mediaUrls ?? []), ...(p.mediaUrl ? [p.mediaUrl] : [])]) {
-              if (media.some((m) => m.path === url)) continue;
+              if (isToolViewImage(url) || media.some((m) => m.path === url)) continue;
               media.push({ path: url, filename: url.split(/[\\/]/).pop() || "attachment" });
             }
           },

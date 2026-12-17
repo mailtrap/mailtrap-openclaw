@@ -1,5 +1,5 @@
 import { realpath, readFile, stat } from "node:fs/promises";
-import { basename, join, relative, isAbsolute, sep } from "node:path";
+import { basename, dirname, join, relative, isAbsolute, sep } from "node:path";
 import type { InboundApi, InboundAttachment, InboundMessage, ReplyAttachment } from "./types.js";
 import type { PendingReply } from "./ledger.js";
 
@@ -107,6 +107,17 @@ export const GENERATED_MEDIA_FOLDERS = ["tool-image-generation", "tool-music-gen
 
 export function generatedMediaRoots(mediaDir: string): string[] {
   return GENERATED_MEDIA_FOLDERS.map((folder) => join(mediaDir, folder));
+}
+
+/**
+ * Folder of OpenClaw's media directory for images a tool showed the agent. On Codex, OpenClaw 2026.12.12
+ * adds them to the reply by itself, for example a copy of the sender's own image after `view_image`.
+ */
+const TOOL_VIEW_MEDIA_FOLDER = "tool-output-images";
+
+/** True for an image OpenClaw added to the reply only because a tool showed it to the agent. */
+export function isToolViewImage(path: string): boolean {
+  return basename(dirname(path)) === TOOL_VIEW_MEDIA_FOLDER;
 }
 
 /** Folder of OpenClaw's media directory that this channel saves email attachments to. */
