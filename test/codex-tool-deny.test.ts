@@ -74,7 +74,7 @@ describe("tool deny under the Codex harness", () => {
     });
 
     it("blocks the scheduler under the name the installed OpenClaw registers", () => {
-      const name = /AUTOMATIONS_TOOL_NAME = "([^"]+)"/.exec(openclawDistModule("automations-tool-name"))?.[1];
+      const name = /AUTOMATIONS_TOOL_NAME=`([^`]+)`/.exec(openclawDistModule("automations-tool-name"))?.[1];
       expect(name).toBeTruthy();
       expect(isAllowedToolName(name!)).toBe(false);
       blocked(name!);
@@ -94,12 +94,12 @@ describe("tool deny under the Codex harness", () => {
     });
 
     it("names the file tools as the installed OpenClaw registers them", () => {
-      const names = (module: string) => [...openclawDistModule(module).matchAll(/^\s*name: "([^"]+)"/gm)].map((m) => m[1]!);
+      const names = (module: string) => [...openclawDistModule(module).matchAll(/\bname:`([^`]+)`/g)].map((m) => m[1]!);
       const transfer = names("descriptors");
       expect(transfer.sort()).toEqual(["dir_fetch", "dir_list", "file_fetch", "file_write"]);
       for (const t of transfer) blocked(t);
       for (const t of ["ls", "skill_workshop"]) {
-        expect(names("core-tool-factory-descriptors")).toContain(t);
+        expect(openclawDistModule("tool-catalog")).toContain(`[\`${t}\`,{`);
         blocked(t);
       }
     });

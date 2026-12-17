@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import entry from "../src/index.js";
 import { ALLOWED_TOOLS, guardToolCall } from "../src/tool-policy.js";
-import { openclawDistModule } from "./helpers/openclaw-dist.js";
+import { openclawDistFunction, openclawDistModule } from "./helpers/openclaw-dist.js";
 import { tempOpenclawHome } from "./helpers/openclaw-home.js";
 
 const email = { sessionKey: "agent:main:mailtrap:default:direct:alex@example.test:thread:conv1" };
@@ -12,13 +12,14 @@ const telegram = { sessionKey: "agent:main:main", requester: { channel: "telegra
 const run = (toolName: string, params?: unknown, ctx: Parameters<typeof guardToolCall>[1] = email, host?: Parameters<typeof guardToolCall>[2]) =>
   guardToolCall({ toolName, params }, ctx, host);
 
-/** Tool names the installed OpenClaw registers: core tool descriptors, Tool Search's own tools, and the tools bundled plugins declare. */
-function installedToolNames(): Set<string> {
-  const names = new Set<string>();
-  for (const module of ["core-tool-factory-descriptors", "openclaw-tools"]) {
-    for (const m of openclawDistModule(module).matchAll(/^\s*name: "([a-z_]+)",?$/gm)) names.add(m[1]!);
+/** Tool names the installed OpenClaw registers: core tool descriptors, Tool Search's own tools, the installed-skill tools, and the tools bundled plugins declare. */
+async function installedToolNames(): Promise<Set<string>> {
+  const descriptors = await openclawDistFunction<() => Array<{ name: string }>>("tool-catalog", "listCoreToolFactoryDescriptors");
+  const names = new Set(descriptors().map((d) => d.name));
+  for (const module of ["tool-catalog", "tool-search-protocol"]) {
+    for (const m of openclawDistModule(module).matchAll(/const TOOL_\w+_RAW_TOOL_NAME=`([a-z_]+)`/g)) names.add(m[1]!);
   }
-  for (const m of openclawDistModule("tool-search").matchAll(/const TOOL_\w+_RAW_TOOL_NAME = "([a-z_]+)"/g)) names.add(m[1]!);
+  for (const m of openclawDistModule("installed-skill-tools").matchAll(/\bname:`([a-z_]+)`/g)) names.add(m[1]!);
   const extensions = join(dirname(fileURLToPath(import.meta.url)), "..", "node_modules", "openclaw", "dist", "extensions");
   for (const plugin of readdirSync(extensions)) {
     try {
@@ -32,8 +33,8 @@ function installedToolNames(): Set<string> {
 }
 
 describe("one allow list for every tool on email turns", () => {
-  it("names only tools the installed OpenClaw registers", () => {
-    const installed = installedToolNames();
+  it("names only tools the installed OpenClaw registers", async () => {
+    const installed = await installedToolNames();
     expect(installed.has("secrets")).toBe(true);
     for (const name of ALLOWED_TOOLS) expect(installed.has(name), `${name} is not an OpenClaw tool`).toBe(true);
   });

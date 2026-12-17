@@ -54,15 +54,16 @@ describe("tools that open media files on email turns", () => {
     const fileFields = (schemaStart: string) => {
       const from = core.indexOf(schemaStart);
       expect(from, schemaStart).toBeGreaterThan(-1);
-      const schema = core.slice(from, core.indexOf("\n}", from));
-      return [...schema.matchAll(/^\s*(\w+): Type\..*description: ["`](.*)$/gm)].filter(([, , text]) => /paths?\b|URL/i.test(text!)).map((m) => m[1]!);
+      const schema = core.slice(from, core.indexOf("});const ", from));
+      return [...schema.matchAll(/\b(\w+):Type\.(?:(?!:Type\.).)*?description:`([^`]*)`/g)].filter(([, , text]) => /paths?\b|URL/i.test(text!)).map((m) => m[1]!);
     };
-    const viewImage = core.slice(core.indexOf('name: "view_image"'));
-    const viewFields = [...viewImage.slice(0, viewImage.indexOf("execute:")).matchAll(/^\s*(\w+): Type\..*description: "[^"]*(?:path|URL)/gm)].map((m) => m[1]!);
-    expect(viewFields).toEqual(MEDIA_INPUT_FIELDS.view_image);
-    expect(fileFields("const PdfToolSchema =")).toEqual(MEDIA_INPUT_FIELDS.pdf);
+    const viewImage = core.slice(core.indexOf("name:`view_image`"));
+    expect(viewImage.slice(0, viewImage.indexOf("execute:"))).toMatch(/parameters:\w\?NativeVisionImageToolSchema:ImageToolSchema,$/);
+    expect(core).toContain("const NativeVisionImageToolSchema=Type.Omit(ImageToolSchema,[`model`])");
+    expect(fileFields("const ImageToolSchema=")).toEqual(MEDIA_INPUT_FIELDS.view_image);
+    expect(fileFields("const PdfToolSchema=")).toEqual(MEDIA_INPUT_FIELDS.pdf);
     expect(MEDIA_INPUT_FIELDS).toEqual(FIELDS);
-    for (const tool of tools) expect(core).toContain(`name: "${tool}"`);
+    for (const tool of tools) expect(core).toContain(`name:\`${tool}\``);
   });
 
   it("blocks a local file outside the media directory in every field", () => {

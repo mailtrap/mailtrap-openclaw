@@ -69,11 +69,11 @@ describe("L. generation tools", () => {
 
   it("are the only tools whose background completion wakes the session in the installed OpenClaw", () => {
     const core = openclawDistModule("openclaw-tools");
-    const kinds = [...core.matchAll(/const (\w+)GenerationTaskLifecycle = createMediaGenerationTaskLifecycle\("(\w+)"\)/g)].map((m) => `${m[2]}_generate`);
+    const kinds = [...core.matchAll(/const (\w+)GenerationTaskLifecycle=createMediaGenerationTaskLifecycle\(`(\w+)`\)/g)].map((m) => `${m[2]}_generate`);
     expect(kinds.sort()).toEqual(["image_generate", "music_generate", "video_generate"]);
     expect([...core.matchAll(/createMediaGenerationTaskLifecycle\(/g)]).toHaveLength(4);
-    expect([...core.matchAll(/lifecycle: (\w+)GenerationTaskLifecycle,/g)].map((m) => m[1]).sort()).toEqual(["image", "music", "video"]);
-    expect(core).toContain("async wakeTaskCompletion(completionParams)");
+    expect([...core.matchAll(/lifecycle:(\w+)GenerationTaskLifecycle,/g)].map((m) => m[1]).sort()).toEqual(["image", "music", "video"]);
+    expect(core).toContain("async wakeTaskCompletion(");
     for (const tool of kinds) expect(ALLOWED_TOOLS as readonly string[]).not.toContain(tool);
   });
 });
@@ -90,10 +90,10 @@ describe("names: what the guard does with the name it is given", () => {
 
   it("can't tell another plugin's tool from the allowed one once OpenClaw has normalized its name (documented gap)", () => {
     // Core runs normalizeToolPolicyName before the hook, and neither the event nor the context names the owner.
-    const hook = openclawDistModule("agent-tools.before-tool-call");
-    expect(hook).toContain('const toolName = normalizeToolPolicyName(args.toolName || "tool");');
+    const hook = openclawDistModule("agent-tools.before-tool-call.policy");
+    expect(hook).toMatch(/async function runBeforeToolCallHookForRun\(e,t\)\{const n=normalizeToolPolicyName\(e\.toolName\|\|`tool`\);/);
     const shared = openclawDistModule("tool-policy-shared");
-    for (const [alias, name] of [["bash", "exec"], ["tool_call", "dispatch_action"]]) expect(shared).toContain(`["${alias}", "${name}"]`);
+    for (const [alias, name] of [["bash", "exec"], ["tool_call", "dispatch_action"]]) expect(shared).toContain(`[\`${alias}\`,\`${name}\`]`);
     // What the guard gets for a plugin's WEB_SEARCH, Bash (no shell command) and Tool_Call, and for another
     // plugin's mailtrap__list-domains: the same names as the allowed tools, so they pass. If OpenClaw starts
     // passing an owner, this is the test to revisit.
@@ -131,7 +131,7 @@ describe("dispatch_action selectors as OpenClaw reads them", () => {
     expect(run("dispatch_action", { toolId: "web_search", name: "secrets", args: { query: "x" } })).toBeUndefined();
     expect(run("dispatch_action", { toolId: "secrets", name: "web_search", args: { query: "x" } })).toMatchObject({ block: true });
     expect(run("dispatch_action", { id: "secrets", toolId: "web_search", args: { query: "x" } })).toMatchObject({ block: true });
-    expect(openclawDistModule("tool-search")).toContain("const value = params.id ?? params.toolId ?? params.name;");
+    expect(openclawDistModule("dispatch-call")).toContain("function readSelector(e){const t=e.id??e.toolId??e.name;");
   });
 
   it("does not run dispatch_action inside dispatch_action", () => {
@@ -145,12 +145,12 @@ describe("J. Code Mode", () => {
 
   it("tells Code Mode from a shell by the marker the installed OpenClaw puts on the call", () => {
     const control = openclawDistModule("code-mode-control-tools");
-    expect(control).toContain('const CODE_MODE_EXEC_TOOL_KIND = "code_mode_exec"');
-    expect(control).toContain('const CODE_MODE_WAIT_TOOL_NAME = "wait"');
+    expect(control).toContain("const CODE_MODE_EXEC_TOOL_KIND=`code_mode_exec`");
+    expect(control).toContain("const CODE_MODE_WAIT_TOOL_NAME=`wait`");
     // Core copies the code into `command`, so the parameters alone look like a shell call.
-    expect(control).toMatch(/if \(code !== void 0 && command === void 0\) return \{\s*\.\.\.params,\s*command: code\s*\}/);
-    const hook = openclawDistModule("agent-tools.before-tool-call");
-    expect(hook).toMatch(/const hookMetadata = getCodeModeExecBeforeHookMetadata\(\{[\s\S]{0,200}runBeforeToolCallHook\(\{\s*toolName,\s*params: hookParams,\s*\.\.\.hookMetadata,/);
+    expect(control).toMatch(/const t=readNonBlankString\(e\.code\);const n=readNonBlankString\(e\.command\);if\(t!==void 0&&n===void 0\)return\{\.\.\.e,command:t\}/);
+    const hook = openclawDistModule("agent-tools.before-tool-call.wrapper");
+    expect(hook).toMatch(/const (\w)=getCodeModeExecBeforeHookMetadata\(\{[\s\S]{0,300}runBeforeToolCallHook\(\{toolName:\w,params:\w,\.\.\.\1,/);
   });
 
   it("refuses Code Mode on email turns by default, with a message that says Code Mode", () => {

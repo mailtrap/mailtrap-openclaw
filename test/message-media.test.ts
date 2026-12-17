@@ -24,9 +24,9 @@ const snake = (field: string) => field.replace(/([a-z])([A-Z])/g, "$1_$2").toLow
 
 /** The string list assigned to a constant in OpenClaw's source. */
 function coreList(source: string, name: string): string[] {
-  const body = new RegExp(`const ${name} = \\[([^\\]]*)\\]`).exec(source)?.[1];
+  const body = new RegExp(`const ${name}=\\[([^\\]]*)\\]`).exec(source)?.[1];
   if (!body) throw new Error(`${name} not found in OpenClaw`);
-  return [...body.matchAll(/"([^"]+)"/g)].map((m) => m[1]!);
+  return [...body.matchAll(/`([^`]+)`/g)].map((m) => m[1]!);
 }
 
 let env: ReturnType<typeof tempOpenclawHome>;
@@ -55,9 +55,9 @@ afterAll(() => env.restore());
 
 it("knows the folders the installed OpenClaw's generation tools save to", () => {
   const core = `${openclawDistModule("openclaw-tools")}\n${openclawDistModule("tts")}`;
-  const saved = [...core.matchAll(/const (?:GENERATED_\w+|TTS)_MEDIA_SUBDIR = "([^"]+)"/g)].map((m) => m[1]!);
+  const saved = [...core.matchAll(/const (?:GENERATED_\w+|TTS)_MEDIA_SUBDIR=`([^`]+)`/g)].map((m) => m[1]!);
   expect([...GENERATED_MEDIA_FOLDERS].sort()).toEqual([...new Set(saved)].sort());
-  expect(openclawDistModule("descriptors")).toContain('FILE_TRANSFER_SUBDIR = "tool-file-transfer"');
+  expect(openclawDistModule("descriptors")).toContain("FILE_TRANSFER_SUBDIR=`tool-file-transfer`");
 });
 
 describe("files attached with the message tool on email turns", () => {
@@ -66,7 +66,7 @@ describe("files attached with the message tool on email turns", () => {
   it("checks every media field the installed OpenClaw reads", () => {
     const core = openclawDistModule("message-action-params");
     expect([...MESSAGE_MEDIA_FIELDS].sort()).toEqual([...coreList(core, "BASE_ACTION_MEDIA_SOURCE_PARAM_KEYS"), "mediaUrls"].sort());
-    expect(core).toContain('readStringArrayParam(args, "mediaUrls")');
+    expect(core).toContain("readStringArrayParam(e,`mediaUrls`)");
     expect([...ATTACHMENT_MEDIA_FIELDS].sort()).toEqual(coreList(core, "STRUCTURED_ATTACHMENT_MEDIA_SOURCE_PARAM_KEYS").sort());
   });
 
