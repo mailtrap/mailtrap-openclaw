@@ -10,6 +10,8 @@ The package carries three things:
 
 Requires OpenClaw `2026.11.1` or newer and the Node.js versions it supports: `>=24.16.0 <25` or `>=26.1.0`.
 
+Mailtrap EU accounts (`eu.mailtrap.io`) aren't supported yet: the MCP server and the email channel connect only to Mailtrap's global region.
+
 ## Install
 
 ```bash
@@ -98,7 +100,7 @@ The channel id is `mailtrap`. Someone emails your Inbound address, the agent ans
 
 ### Set up (automatic part first)
 
-1. Create an Inbound inbox in Mailtrap (hosted `...@inbound-mailtrap.io`, or a custom domain). Note its ID. The channel doesn't work with EU accounts (`eu.mailtrap.io`) yet.
+1. Create an Inbound inbox in Mailtrap (hosted `...@inbound-mailtrap.io`, or a custom domain). Note its ID.
 2. Add the channel to `openclaw.json`:
 
    ```json5
