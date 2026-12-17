@@ -1,8 +1,11 @@
-# Publishes the release drafted by draft-release.yml. Runs when the release PR lands on main
-# (or manually, as a fallback / dry run): detects the newest unreleased CHANGELOG.md version,
-# runs the release gate and packs the tarball without any publishing rights, then publishes that
-# tarball to ClawHub from the `release` environment and un-drafts the GitHub Release, which
-# creates the tag.
+# Publishes the release drafted by draft-release.yml: detects the newest unreleased CHANGELOG.md
+# version, runs the release gate and packs the tarball without any publishing rights, then
+# publishes that tarball to ClawHub from the `release` environment and un-drafts the GitHub
+# Release, which creates the tag.
+#
+# ClawHub mints trusted-publishing tokens only for workflow_dispatch runs. So the push run from
+# the merged release PR only detects the release and starts this workflow again as a dispatch;
+# that second run publishes. It can also be started by hand, as a fallback or a dry run.
 name: Release
 on:
   push:
@@ -33,6 +36,7 @@ jobs:
       tag: ${{ steps.pending.outputs.tag }}
       pending: ${{ steps.pending.outputs.pending }}
       go: ${{ steps.decide.outputs.go }}
+      dispatch: ${{ steps.decide.outputs.dispatch }}
     steps:
       - name: Refuse to release from a non-default branch
         env:
@@ -52,7 +56,8 @@ jobs:
         id: pending
         uses: railsware/github-actions/resolve-pending-release@master
 
-      # push: skip quietly when nothing is pending (an ordinary CHANGELOG edit).
+      # push: hand a pending release over to a dispatched run; skip quietly when nothing is pending
+      # (an ordinary CHANGELOG edit).
       # dispatch: a real run needs an unreleased version; a dry run doesn't. detect can't see drafts
       # (read-only token), so the publish job confirms the draft after approval.
       - name: Decide
@@ -62,19 +67,47 @@ jobs:
           PENDING: ${{ steps.pending.outputs.pending }}
           DRY_RUN: ${{ inputs.dry_run }}
         run: |
-          echo "pending=$PENDING dry_run=$DRY_RUN"
+          echo "event=$EVENT pending=$PENDING dry_run=$DRY_RUN"
+          if [ "$EVENT" != "workflow_dispatch" ]; then
+            if [ "$PENDING" = "true" ]; then
+              echo "dispatch=true" >> "$GITHUB_OUTPUT"
+            else
+              echo "Nothing to release"
+            fi
+            echo "go=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           if [ "$DRY_RUN" = "true" ] && [ "$PENDING" != "true" ]; then
             echo "::warning::The top CHANGELOG.md version is already released, so this dry run doesn't exercise detection"
           fi
           if [ "$PENDING" = "true" ] || [ "$DRY_RUN" = "true" ]; then
             echo "go=true" >> "$GITHUB_OUTPUT"
-          elif [ "$EVENT" = "workflow_dispatch" ]; then
+          else
             echo "::error::The top CHANGELOG.md version is already released; run Draft OpenClaw Release first"
             exit 1
-          else
-            echo "Nothing to release"
-            echo "go=false" >> "$GITHUB_OUTPUT"
           fi
+
+  # The dispatched run waits in the concurrency group until this run ends, then starts from detect.
+  dispatch:
+    name: Start the release run
+    needs: detect
+    if: needs.detect.outputs.dispatch == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write # start this workflow as a workflow_dispatch run
+    steps:
+      - uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          VERSION: ${{ needs.detect.outputs.version }}
+        with:
+          script: |
+            await github.rest.actions.createWorkflowDispatch({
+              ...context.repo,
+              workflow_id: 'release.yml',
+              ref: context.ref,
+            });
+            core.notice(`Started a Release run for ${process.env.VERSION}; it publishes after approval`);
 
   build:
     name: Gate and pack
