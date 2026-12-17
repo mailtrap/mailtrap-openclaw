@@ -32,17 +32,17 @@
     "LICENSE"
   ],
   "dependencies": {
-    "mcp-mailtrap": "0.12.0"
+    "mcp-mailtrap": "0.13.2"
   },
   "peerDependencies": {
     "openclaw": ">=2026.11.1"
   },
   "devDependencies": {
-    "@types/node": "^26.6.6",
+    "@types/node": "^26.6.11",
     "clawhub": "0.28.0",
     "openclaw": "2026.12.12",
     "typescript": "^7.0.2",
-    "vitest": "^5.1.0"
+    "vitest": "^5.1.2"
   },
   "openclaw": {
     "extensions": [
