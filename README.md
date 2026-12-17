@@ -90,7 +90,7 @@ openclaw skills list
 openclaw mcp doctor mailtrap --probe
 ```
 
-- `plugins inspect mailtrap --runtime` shows `Status: loaded` and lists the `mailtrap` MCP server under `MCP servers`. It does not list the skills.
+- `plugins inspect mailtrap --runtime` shows `Status: loaded` (OpenClaw 2026.12.12 prints `CLI status: loaded` and `Gateway status: active`) and lists the `mailtrap` MCP server under `MCP servers`. It does not list the skills.
 - `skills list` shows the eight skills below with status `ready`.
 - `mcp doctor mailtrap --probe` connects to the server and prints only a status line, `- mailtrap: ok`, never the tool list or any credential. It checks `mcp.servers` entries in `openclaw.json` only, so it finds `mailtrap` when you use the fallback above and reports `No MCP server named "mailtrap"` otherwise. `ok` means the server started, not that the credentials arrived. The real proof is an agent turn that calls a Mailtrap tool, for example "list my Mailtrap sandboxes".
 
