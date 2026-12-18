@@ -236,15 +236,16 @@ jobs:
           tag: ${{ needs.detect.outputs.tag }}
 
       # With id-token: write the CLI exchanges the GitHub OIDC token for a short-lived ClawHub
-      # publish token; no stored secret.
+      # publish token; no stored secret. ClawHub binds that token to the run: the source commit and
+      # ref must be the run's own, and the owner comes from the package, so --owner is refused.
       - name: Publish to ClawHub
         if: steps.clawhub.outputs.published != 'true'
         env:
           VERSION: ${{ needs.detect.outputs.version }}
         run: |
           npx --no-install clawhub package publish "./dist-pack/mailtrap-openclaw-$VERSION.tgz" \
-            --family code-plugin --owner mailtrap --source-repo "$GITHUB_REPOSITORY" \
-            --source-commit "$GITHUB_SHA" --source-ref main --wait
+            --family code-plugin --source-repo "$GITHUB_REPOSITORY" \
+            --source-commit "$GITHUB_SHA" --source-ref "$GITHUB_REF" --wait
 
       - name: Publish GitHub release
         uses: railsware/github-actions/publish-github-release@master
