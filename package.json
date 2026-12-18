@@ -1,6 +1,6 @@
 {
   "name": "@mailtrap/openclaw",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Mailtrap for OpenClaw: agent skills, the Mailtrap MCP server and an email channel.",
   "type": "module",
   "license": "MIT",
