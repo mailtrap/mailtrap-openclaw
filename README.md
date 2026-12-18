@@ -231,7 +231,7 @@ Checks:
 ## Releasing
 
 1. Actions → **Draft OpenClaw Release** → pick `patch`, `minor` or `major`. It bumps `package.json` and `openclaw.plugin.json`, adds a `CHANGELOG.md` section and opens a release PR with a draft GitHub release.
-2. Merge the release PR. **Release** runs `npm run gate`, then waits for approval in the `release` environment.
+2. Merge the release PR. The merge starts a **Release** run, which runs `npm run gate`, then waits for approval in the `release` environment.
 3. Once approved, it publishes the gate's tarball to ClawHub (trusted publishing, no token) and publishes the GitHub release.
 
 The workflow publishes the tarball, not the folder: publishing a folder runs `npm pack --ignore-scripts`, which skips `prepack` and ships no `dist/`.

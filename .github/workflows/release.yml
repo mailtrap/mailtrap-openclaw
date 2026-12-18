@@ -1,8 +1,11 @@
-# Publishes the release drafted by draft-release.yml. Runs when the release PR lands on main
-# (or manually, as a fallback / dry run): detects the newest unreleased CHANGELOG.md version,
-# runs the release gate and packs the tarball without any publishing rights, then publishes that
-# tarball to ClawHub from the `release` environment and un-drafts the GitHub Release, which
-# creates the tag.
+# Publishes the release drafted by draft-release.yml: detects the newest unreleased CHANGELOG.md
+# version, runs the release gate and packs the tarball without any publishing rights, then
+# publishes that tarball to ClawHub from the `release` environment and un-drafts the GitHub
+# Release, which creates the tag.
+#
+# ClawHub mints trusted-publishing tokens only for workflow_dispatch runs. So the push run from
+# the merged release PR only detects the release and starts this workflow again as a dispatch;
+# that second run publishes. It can also be started by hand, as a fallback or a dry run.
 name: Release
 on:
   push:
@@ -15,10 +18,17 @@ on:
         required: false
         type: boolean
         default: false
+      sha:
+        description: "Set by the run a merged release PR starts; leave empty"
+        required: false
+        type: string
 
 concurrency:
   group: ${{ github.workflow }}
   cancel-in-progress: false
+  # Keep every waiting run: by default a newer one cancels the run waiting before it, which could
+  # be the run a merged release PR started.
+  queue: max
 
 permissions:
   contents: read
@@ -33,6 +43,7 @@ jobs:
       tag: ${{ steps.pending.outputs.tag }}
       pending: ${{ steps.pending.outputs.pending }}
       go: ${{ steps.decide.outputs.go }}
+      dispatch: ${{ steps.decide.outputs.dispatch }}
     steps:
       - name: Refuse to release from a non-default branch
         env:
@@ -44,6 +55,17 @@ jobs:
             exit 1
           fi
 
+      # A dispatched run is on the head of main at the time of the dispatch call, and ClawHub
+      # records the run's own commit as the release source. If something else merged after the
+      # release PR, stop instead of shipping more than the release notes say.
+      - name: Refuse to release a commit the release PR did not merge
+        if: inputs.sha != '' && inputs.sha != github.sha
+        env:
+          EXPECTED: ${{ inputs.sha }}
+        run: |
+          echo "::error::main moved from $EXPECTED to $GITHUB_SHA after the release PR merged. Check what landed, then run Release by hand to release the new head"
+          exit 1
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -52,7 +74,8 @@ jobs:
         id: pending
         uses: railsware/github-actions/resolve-pending-release@master
 
-      # push: skip quietly when nothing is pending (an ordinary CHANGELOG edit).
+      # push: hand a pending release over to a dispatched run; skip quietly when nothing is pending
+      # (an ordinary CHANGELOG edit).
       # dispatch: a real run needs an unreleased version; a dry run doesn't. detect can't see drafts
       # (read-only token), so the publish job confirms the draft after approval.
       - name: Decide
@@ -62,19 +85,48 @@ jobs:
           PENDING: ${{ steps.pending.outputs.pending }}
           DRY_RUN: ${{ inputs.dry_run }}
         run: |
-          echo "pending=$PENDING dry_run=$DRY_RUN"
+          echo "event=$EVENT pending=$PENDING dry_run=$DRY_RUN"
+          if [ "$EVENT" != "workflow_dispatch" ]; then
+            if [ "$PENDING" = "true" ]; then
+              echo "dispatch=true" >> "$GITHUB_OUTPUT"
+            else
+              echo "Nothing to release"
+            fi
+            echo "go=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           if [ "$DRY_RUN" = "true" ] && [ "$PENDING" != "true" ]; then
             echo "::warning::The top CHANGELOG.md version is already released, so this dry run doesn't exercise detection"
           fi
           if [ "$PENDING" = "true" ] || [ "$DRY_RUN" = "true" ]; then
             echo "go=true" >> "$GITHUB_OUTPUT"
-          elif [ "$EVENT" = "workflow_dispatch" ]; then
+          else
             echo "::error::The top CHANGELOG.md version is already released; run Draft OpenClaw Release first"
             exit 1
-          else
-            echo "Nothing to release"
-            echo "go=false" >> "$GITHUB_OUTPUT"
           fi
+
+  # The dispatched run waits in the concurrency group until this run ends, then starts from detect.
+  dispatch:
+    name: Start the release run
+    needs: detect
+    if: needs.detect.outputs.dispatch == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write # start this workflow as a workflow_dispatch run
+    steps:
+      - uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          VERSION: ${{ needs.detect.outputs.version }}
+        with:
+          script: |
+            await github.rest.actions.createWorkflowDispatch({
+              ...context.repo,
+              workflow_id: 'release.yml',
+              ref: context.ref.replace(/^refs\/heads\//, ''),
+              inputs: { sha: context.sha },
+            });
+            core.notice(`Started a Release run for ${process.env.VERSION}; it publishes after approval`);
 
   build:
     name: Gate and pack
@@ -107,8 +159,8 @@ jobs:
           check openclaw.plugin.json "$(jq -r .version openclaw.plugin.json)"
           exit "$status"
 
-      # The gate ends with an offline ClawHub dry-run publish of the same tarball, so the publish
-      # job's arguments are exercised before anyone approves, even for a released version.
+      # The gate ends with an offline ClawHub dry run of the same tarball. It never reaches ClawHub,
+      # so the rules for a trusted publish are only checked by the real publish below.
       - name: Install and run the release gate
         env:
           VERSION: ${{ needs.detect.outputs.version }}
@@ -129,7 +181,7 @@ jobs:
     needs: [detect, build]
     if: ${{ !inputs.dry_run }}
     runs-on: ubuntu-latest
-    # --wait below waits up to 30 minutes for ClawHub's checks
+    # "Wait for ClawHub" below allows up to 30 minutes for ClawHub's checks
     timeout-minutes: 40
     environment: release
     permissions:
@@ -150,36 +202,34 @@ jobs:
           node-version-file: .tool-versions
           package-manager-cache: false
 
-      # The clawhub CLI and everything it loads come from the reviewed package-lock.json. Install
-      # scripts stay off, so only clawhub runs code in a job that can mint a publish token.
+      # The clawhub CLI and everything it loads come from the reviewed package-lock.json, with
+      # install scripts off. The railsware/github-actions steps also run in this job.
       - name: Install the locked clawhub CLI
         run: npm ci --ignore-scripts --no-audit --no-fund
 
-      # inspect exits 0 for a published version and 1 with "Version not found" for a missing one.
-      # Any other failure also exits 1, so the message tells an outage apart from "not published".
-      # A clean version built from this commit is a re-run after the upload went through, so it
-      # skips the upload and still publishes the GitHub release. Any other existing version fails
-      # with its scan status: only "clean" means users can install it.
+      # publication reports a version as absent, pending (staged, in ClawHub's checks), published or
+      # failed. Only an absent version is uploaded: a pending one is a re-run after the upload went
+      # through, so it waits again instead, and a published one is checked in "Wait for ClawHub".
       - name: Check ClawHub release
         id: clawhub
         env:
           VERSION: ${{ needs.detect.outputs.version }}
         run: |
-          if output=$(npx --no-install clawhub package inspect @mailtrap/openclaw --version "$VERSION" --json 2>&1); then
-            scan=$(jq -r '.version.verification.scanStatus // "unknown"' <<< "$output" 2>/dev/null || echo unknown)
-            commit=$(jq -r '.version.verification.sourceCommit // ""' <<< "$output" 2>/dev/null || true)
-            if [ "$scan" = "clean" ] && [ "$commit" = "$GITHUB_SHA" ]; then
-              echo "::notice::@mailtrap/openclaw@$VERSION is already on ClawHub from this commit; skipping the upload"
-              echo "published=true" >> "$GITHUB_OUTPUT"
-              exit 0
-            fi
-            echo "::error::@mailtrap/openclaw@$VERSION is already on ClawHub (scan status: $scan, source commit: ${commit:-unknown})"
-            exit 1
-          elif [[ "$output" != *"Version not found"* ]]; then
+          if ! output=$(npx --no-install clawhub package publication @mailtrap/openclaw --version "$VERSION" --json 2>&1); then
             echo "$output" >&2
             echo "::error::Failed to check whether @mailtrap/openclaw@$VERSION is on ClawHub"
             exit 1
           fi
+          state=$(jq -r '.state // "unknown"' <<< "$output" 2>/dev/null || echo unknown)
+          case "$state" in
+            absent) echo "upload=true" >> "$GITHUB_OUTPUT" ;;
+            pending|published) echo "::notice::@mailtrap/openclaw@$VERSION is already $state on ClawHub; skipping the upload" ;;
+            *)
+              echo "$output" >&2
+              echo "::error::@mailtrap/openclaw@$VERSION is $state on ClawHub"
+              exit 1
+              ;;
+          esac
 
       - name: Check GitHub release
         uses: railsware/github-actions/check-sdk-github-release@master
@@ -187,15 +237,62 @@ jobs:
           tag: ${{ needs.detect.outputs.tag }}
 
       # With id-token: write the CLI exchanges the GitHub OIDC token for a short-lived ClawHub
-      # publish token; no stored secret.
+      # publish token; no stored secret. ClawHub binds that token to the run: the source commit and
+      # ref must be the run's own, and the owner comes from the package, so --owner is refused.
+      # No --wait: ClawHub revokes the token once the upload is staged, and the CLI's attempt to
+      # mint another for polling is refused, so the job would fail after a good upload.
       - name: Publish to ClawHub
-        if: steps.clawhub.outputs.published != 'true'
+        if: steps.clawhub.outputs.upload == 'true'
         env:
           VERSION: ${{ needs.detect.outputs.version }}
         run: |
           npx --no-install clawhub package publish "./dist-pack/mailtrap-openclaw-$VERSION.tgz" \
-            --family code-plugin --owner mailtrap --source-repo "$GITHUB_REPOSITORY" \
-            --source-commit "$GITHUB_SHA" --source-ref main --wait
+            --family code-plugin --source-repo "$GITHUB_REPOSITORY" \
+            --source-commit "$GITHUB_SHA" --source-ref "$GITHUB_REF"
+
+      # Polls without a token until ClawHub's checks finish, then makes sure the published version
+      # is clean and was built from this commit before the GitHub release goes out. A pending
+      # version left by an earlier attempt finishes on its own, so a re-run just waits again.
+      - name: Wait for ClawHub
+        env:
+          VERSION: ${{ needs.detect.outputs.version }}
+        run: |
+          deadline=$((SECONDS + 1800))
+          while :; do
+            if output=$(npx --no-install clawhub package publication @mailtrap/openclaw --version "$VERSION" --json 2>&1); then
+              state=$(jq -r '.state // "unknown"' <<< "$output" 2>/dev/null || echo unknown)
+            else
+              state=unreadable
+            fi
+            case "$state" in
+              published) break ;;
+              pending|unreadable) ;;
+              *)
+                echo "$output" >&2
+                echo "::error::ClawHub reports @mailtrap/openclaw@$VERSION as $state"
+                exit 1
+                ;;
+            esac
+            if [ "$SECONDS" -ge "$deadline" ]; then
+              echo "$output" >&2
+              echo "::error::@mailtrap/openclaw@$VERSION is still $state on ClawHub after 30 minutes; re-run this job to keep waiting"
+              exit 1
+            fi
+            echo "ClawHub: $state, checking again in 20 s"
+            sleep 20
+          done
+          output=$(npx --no-install clawhub package inspect @mailtrap/openclaw --version "$VERSION" --json 2>&1) || {
+            echo "$output" >&2
+            echo "::error::Failed to read @mailtrap/openclaw@$VERSION from ClawHub"
+            exit 1
+          }
+          scan=$(jq -r '.version.verification.scanStatus // "unknown"' <<< "$output" 2>/dev/null || echo unknown)
+          commit=$(jq -r '.version.verification.sourceCommit // ""' <<< "$output" 2>/dev/null || true)
+          if [ "$scan" != "clean" ] || [ "$commit" != "$GITHUB_SHA" ]; then
+            echo "::error::@mailtrap/openclaw@$VERSION on ClawHub has scan status $scan and source commit ${commit:-unknown}; expected clean and $GITHUB_SHA"
+            exit 1
+          fi
+          echo "@mailtrap/openclaw@$VERSION is published and clean"
 
       - name: Publish GitHub release
         uses: railsware/github-actions/publish-github-release@master
