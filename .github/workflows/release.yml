@@ -178,7 +178,7 @@ jobs:
     needs: [detect, build]
     if: ${{ !inputs.dry_run }}
     runs-on: ubuntu-latest
-    # --wait below waits up to 30 minutes for ClawHub's checks
+    # "Wait for ClawHub" below allows up to 30 minutes for ClawHub's checks
     timeout-minutes: 40
     environment: release
     permissions:
@@ -204,31 +204,29 @@ jobs:
       - name: Install the locked clawhub CLI
         run: npm ci --ignore-scripts --no-audit --no-fund
 
-      # inspect exits 0 for a published version and 1 with "Version not found" for a missing one.
-      # Any other failure also exits 1, so the message tells an outage apart from "not published".
-      # A clean version built from this commit is a re-run after the upload went through, so it
-      # skips the upload and still publishes the GitHub release. Any other existing version fails
-      # with its scan status: only "clean" means users can install it.
+      # publication reports a version as absent, pending (staged, in ClawHub's checks), published or
+      # failed. Only an absent version is uploaded: a pending one is a re-run after the upload went
+      # through, so it waits again instead, and a published one is checked in "Wait for ClawHub".
       - name: Check ClawHub release
         id: clawhub
         env:
           VERSION: ${{ needs.detect.outputs.version }}
         run: |
-          if output=$(npx --no-install clawhub package inspect @mailtrap/openclaw --version "$VERSION" --json 2>&1); then
-            scan=$(jq -r '.version.verification.scanStatus // "unknown"' <<< "$output" 2>/dev/null || echo unknown)
-            commit=$(jq -r '.version.verification.sourceCommit // ""' <<< "$output" 2>/dev/null || true)
-            if [ "$scan" = "clean" ] && [ "$commit" = "$GITHUB_SHA" ]; then
-              echo "::notice::@mailtrap/openclaw@$VERSION is already on ClawHub from this commit; skipping the upload"
-              echo "published=true" >> "$GITHUB_OUTPUT"
-              exit 0
-            fi
-            echo "::error::@mailtrap/openclaw@$VERSION is already on ClawHub (scan status: $scan, source commit: ${commit:-unknown})"
-            exit 1
-          elif [[ "$output" != *"Version not found"* ]]; then
+          if ! output=$(npx --no-install clawhub package publication @mailtrap/openclaw --version "$VERSION" --json 2>&1); then
             echo "$output" >&2
             echo "::error::Failed to check whether @mailtrap/openclaw@$VERSION is on ClawHub"
             exit 1
           fi
+          state=$(jq -r '.state // "unknown"' <<< "$output" 2>/dev/null || echo unknown)
+          case "$state" in
+            absent) echo "upload=true" >> "$GITHUB_OUTPUT" ;;
+            pending|published) echo "::notice::@mailtrap/openclaw@$VERSION is already $state on ClawHub; skipping the upload" ;;
+            *)
+              echo "$output" >&2
+              echo "::error::@mailtrap/openclaw@$VERSION is $state on ClawHub"
+              exit 1
+              ;;
+          esac
 
       - name: Check GitHub release
         uses: railsware/github-actions/check-sdk-github-release@master
@@ -238,14 +236,60 @@ jobs:
       # With id-token: write the CLI exchanges the GitHub OIDC token for a short-lived ClawHub
       # publish token; no stored secret. ClawHub binds that token to the run: the source commit and
       # ref must be the run's own, and the owner comes from the package, so --owner is refused.
+      # No --wait: ClawHub revokes the token once the upload is staged, and the CLI's attempt to
+      # mint another for polling is refused, so the job would fail after a good upload.
       - name: Publish to ClawHub
-        if: steps.clawhub.outputs.published != 'true'
+        if: steps.clawhub.outputs.upload == 'true'
         env:
           VERSION: ${{ needs.detect.outputs.version }}
         run: |
           npx --no-install clawhub package publish "./dist-pack/mailtrap-openclaw-$VERSION.tgz" \
             --family code-plugin --source-repo "$GITHUB_REPOSITORY" \
-            --source-commit "$GITHUB_SHA" --source-ref "$GITHUB_REF" --wait
+            --source-commit "$GITHUB_SHA" --source-ref "$GITHUB_REF"
+
+      # Polls without a token until ClawHub's checks finish, then makes sure the published version
+      # is clean and was built from this commit before the GitHub release goes out. A pending
+      # version left by an earlier attempt finishes on its own, so a re-run just waits again.
+      - name: Wait for ClawHub
+        env:
+          VERSION: ${{ needs.detect.outputs.version }}
+        run: |
+          deadline=$((SECONDS + 1800))
+          while :; do
+            if output=$(npx --no-install clawhub package publication @mailtrap/openclaw --version "$VERSION" --json 2>&1); then
+              state=$(jq -r '.state // "unknown"' <<< "$output" 2>/dev/null || echo unknown)
+            else
+              state=unreadable
+            fi
+            case "$state" in
+              published) break ;;
+              pending|unreadable) ;;
+              *)
+                echo "$output" >&2
+                echo "::error::ClawHub reports @mailtrap/openclaw@$VERSION as $state"
+                exit 1
+                ;;
+            esac
+            if [ "$SECONDS" -ge "$deadline" ]; then
+              echo "$output" >&2
+              echo "::error::@mailtrap/openclaw@$VERSION is still $state on ClawHub after 30 minutes; re-run this job to keep waiting"
+              exit 1
+            fi
+            echo "ClawHub: $state, checking again in 20 s"
+            sleep 20
+          done
+          output=$(npx --no-install clawhub package inspect @mailtrap/openclaw --version "$VERSION" --json 2>&1) || {
+            echo "$output" >&2
+            echo "::error::Failed to read @mailtrap/openclaw@$VERSION from ClawHub"
+            exit 1
+          }
+          scan=$(jq -r '.version.verification.scanStatus // "unknown"' <<< "$output" 2>/dev/null || echo unknown)
+          commit=$(jq -r '.version.verification.sourceCommit // ""' <<< "$output" 2>/dev/null || true)
+          if [ "$scan" != "clean" ] || [ "$commit" != "$GITHUB_SHA" ]; then
+            echo "::error::@mailtrap/openclaw@$VERSION on ClawHub has scan status $scan and source commit ${commit:-unknown}; expected clean and $GITHUB_SHA"
+            exit 1
+          fi
+          echo "@mailtrap/openclaw@$VERSION is published and clean"
 
       - name: Publish GitHub release
         uses: railsware/github-actions/publish-github-release@master
