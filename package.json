@@ -1,7 +1,7 @@
 {
   "name": "@mailtrap/openclaw",
   "version": "0.1.1",
-  "description": "Mailtrap for OpenClaw: agent skills and the Mailtrap MCP server (send email, templates, contacts, Inbound and Sandbox).",
+  "description": "Mailtrap for OpenClaw: agent skills, the Mailtrap MCP server and an email channel.",
   "type": "module",
   "license": "MIT",
   "repository": {
@@ -32,6 +32,8 @@
     "LICENSE"
   ],
   "dependencies": {
+    "mailauth": "8.0.4",
+    "mailtrap": "6.1.0",
     "mcp-mailtrap": "0.13.2"
   },
   "peerDependencies": {
@@ -60,6 +62,11 @@
       "npmSpec": "@mailtrap/openclaw",
       "defaultChoice": "npm",
       "minHostVersion": ">=2026.11.1"
+    },
+    "channel": {
+      "id": "mailtrap",
+      "label": "Mailtrap",
+      "blurb": "Email the agent at a Mailtrap Inbound address; it replies in the same conversation."
     }
   },
   "scripts": {
