@@ -18,6 +18,10 @@ on:
         required: false
         type: boolean
         default: false
+      sha:
+        description: "Set by the run a merged release PR starts; leave empty"
+        required: false
+        type: string
 
 concurrency:
   group: ${{ github.workflow }}
@@ -47,6 +51,17 @@ jobs:
             echo "::error::Releases must run from $DEFAULT_BRANCH, got $REF"
             exit 1
           fi
+
+      # A dispatched run is on the head of main at the time of the dispatch call, and ClawHub
+      # records the run's own commit as the release source. If something else merged after the
+      # release PR, stop instead of shipping more than the release notes say.
+      - name: Refuse to release a commit the release PR did not merge
+        if: inputs.sha != '' && inputs.sha != github.sha
+        env:
+          EXPECTED: ${{ inputs.sha }}
+        run: |
+          echo "::error::main moved from $EXPECTED to $GITHUB_SHA after the release PR merged. Check what landed, then run Release by hand to release the new head"
+          exit 1
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -106,6 +121,7 @@ jobs:
               ...context.repo,
               workflow_id: 'release.yml',
               ref: context.ref,
+              inputs: { sha: context.sha },
             });
             core.notice(`Started a Release run for ${process.env.VERSION}; it publishes after approval`);
 
