@@ -1,0 +1,14 @@
+.github/workflows/release.yml
+  h_32e79f74e8df76 239-240,247-248
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "392af96fe363bc0d359204be1fefd74af7310af4",
+  "prompts": {},
+  "humans": {
+    "h_32e79f74e8df76": {
+      "author": "Igor Dobryn <igor.dobryn@railsware.com>"
+    }
+  }
+}
