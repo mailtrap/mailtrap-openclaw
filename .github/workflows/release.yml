@@ -26,6 +26,9 @@ on:
 concurrency:
   group: ${{ github.workflow }}
   cancel-in-progress: false
+  # Keep every waiting run: by default a newer one cancels the run waiting before it, which could
+  # be the run a merged release PR started.
+  queue: max
 
 permissions:
   contents: read
@@ -120,7 +123,7 @@ jobs:
             await github.rest.actions.createWorkflowDispatch({
               ...context.repo,
               workflow_id: 'release.yml',
-              ref: context.ref,
+              ref: context.ref.replace(/^refs\/heads\//, ''),
               inputs: { sha: context.sha },
             });
             core.notice(`Started a Release run for ${process.env.VERSION}; it publishes after approval`);
