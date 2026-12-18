@@ -156,8 +156,8 @@ jobs:
           check openclaw.plugin.json "$(jq -r .version openclaw.plugin.json)"
           exit "$status"
 
-      # The gate ends with an offline ClawHub dry-run publish of the same tarball, so the publish
-      # job's arguments are exercised before anyone approves, even for a released version.
+      # The gate ends with an offline ClawHub dry run of the same tarball. It never reaches ClawHub,
+      # so the rules for a trusted publish are only checked by the real publish below.
       - name: Install and run the release gate
         env:
           VERSION: ${{ needs.detect.outputs.version }}
@@ -199,8 +199,8 @@ jobs:
           node-version-file: .tool-versions
           package-manager-cache: false
 
-      # The clawhub CLI and everything it loads come from the reviewed package-lock.json. Install
-      # scripts stay off, so only clawhub runs code in a job that can mint a publish token.
+      # The clawhub CLI and everything it loads come from the reviewed package-lock.json, with
+      # install scripts off. The railsware/github-actions steps also run in this job.
       - name: Install the locked clawhub CLI
         run: npm ci --ignore-scripts --no-audit --no-fund
 
