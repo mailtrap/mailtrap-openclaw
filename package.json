@@ -32,7 +32,7 @@
     "LICENSE"
   ],
   "dependencies": {
-    "mailauth": "8.0.4",
+    "mailauth": "8.2.1",
     "mailtrap": "6.1.0",
     "mcp-mailtrap": "0.13.2"
   },
