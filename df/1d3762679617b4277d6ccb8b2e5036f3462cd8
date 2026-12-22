@@ -1,0 +1,19 @@
+.github/workflows/release.yml
+  s_b46fb5f63c18f4::t_4cc29d2d731bb8 292-302
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "df1d3762679617b4277d6ccb8b2e5036f3462cd8",
+  "prompts": {},
+  "sessions": {
+    "s_b46fb5f63c18f4": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "36a4d9a0-99cc-4c47-9a8d-7d008c549770",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Igor Dobryn <igor.dobryn@railsware.com>"
+    }
+  }
+}
