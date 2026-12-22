@@ -1,6 +1,7 @@
 import type { Ledger } from "./ledger.js";
 import { EPOCH_CURSOR } from "./ledger.js";
-import type { InboundApi, Logger } from "./types.js";
+import { httpStatus } from "./http-status.js";
+import type { InboundApi, Logger, MessagesPage } from "./types.js";
 
 const MAX_PAGES = 50;
 
@@ -17,6 +18,11 @@ export interface PollResult {
  * moves the cursor. A crash between the two leaves the cursor behind, which
  * re-enqueues nothing new. Message ids are treated as opaque; recency is the
  * list order and `received_at`.
+ *
+ * A pass reads at most MAX_PAGES pages. When that is not enough to reach the
+ * cursor, the cursor stays and records a backlog: the next pass resumes from
+ * the last page read, and the cursor moves to the newest message only once a
+ * pass reaches it, so no message between the two is skipped.
  *
  * On the first ever pass the cursor is set to the newest message, and every
  * message on that first page is recorded as ignored, so the channel never
@@ -41,10 +47,20 @@ export async function pollOnce(
 
   const cursorTime = Date.parse(cursor.receivedAt);
   const fresh: Array<{ id: string; receivedAt: string }> = []; // newest first
-  let lastId: string | undefined;
+  let backlog = cursor.backlog;
+  let lastId = backlog?.lastId;
   let scannedAll = false;
   for (let page = 0; page < MAX_PAGES; page++) {
-    const res = await api.listMessages(inboxId, lastId);
+    let res: MessagesPage;
+    try {
+      res = await api.listMessages(inboxId, lastId);
+    } catch (err) {
+      if (page > 0 || !backlog || httpStatus(err) !== 400) throw err;
+      log?.warn("mailtrap: the saved page position was refused; reading the inbox again from the newest message");
+      backlog = undefined;
+      lastId = undefined;
+      res = await api.listMessages(inboxId);
+    }
     let reachedCursor = false;
     for (const m of res.data) {
       if (m.id === cursor.id || Date.parse(m.received_at) < cursorTime) {
@@ -59,15 +75,17 @@ export async function pollOnce(
     }
     lastId = res.last_id;
   }
-  if (!scannedAll) {
-    // The cursor still moves to the newest message below, so mail older than these pages is never answered.
-    log?.warn("mailtrap: more new mail than one poll scans; older messages are skipped", { pages: MAX_PAGES, scanned: fresh.length });
-  }
-
   let enqueued = 0;
   for (const m of [...fresh].reverse()) {
     if (await ledger.enqueue(m.id, source)) enqueued++;
   }
-  if (fresh.length > 0) await ledger.setCursor({ id: fresh[0]!.id, receivedAt: fresh[0]!.receivedAt });
+
+  const newest = backlog?.newest ?? fresh[0];
+  if (!scannedAll && lastId && newest) {
+    await ledger.setCursor({ id: cursor.id, receivedAt: cursor.receivedAt, backlog: { lastId, newest: { id: newest.id, receivedAt: newest.receivedAt } } });
+    log?.warn("mailtrap: more new mail than one poll scans; the next poll continues with older pages", { pages: MAX_PAGES, scanned: fresh.length });
+  } else if (newest) {
+    await ledger.setCursor({ id: newest.id, receivedAt: newest.receivedAt });
+  }
   return { initialized: false, enqueued };
 }

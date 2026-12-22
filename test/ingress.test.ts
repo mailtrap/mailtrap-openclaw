@@ -50,18 +50,73 @@ describe("polling and the ledger", () => {
     expect((await pollOnce(h.api, 1001, h.ledger)).enqueued).toBe(0);
   });
 
-  it("warns when more new mail arrived than one poll scans (50 pages)", async () => {
+  it("picks up mail beyond one poll's 50 pages on the next poll instead of skipping it", async () => {
+    const h = makeHarness();
+    h.api.pageSize = 1;
+    const old = h.api.add(makeMessage());
+    await pollOnce(h.api, 1001, h.ledger);
+    const backlog = Array.from({ length: 52 }, () => h.api.add(makeMessage()));
+    const log = { ...silentLogger, warn: vi.fn() };
+
+    expect((await pollOnce(h.api, 1001, h.ledger, "poll", log)).enqueued).toBe(50);
+    expect(log.warn).toHaveBeenCalledWith(expect.stringContaining("the next poll continues"), expect.objectContaining({ pages: 50 }));
+    expect((await h.ledger.getCursor())?.id).toBe(old.id);
+
+    const arrivedMeanwhile = h.api.add(makeMessage());
+    log.warn.mockClear();
+    expect((await pollOnce(h.api, 1001, h.ledger, "poll", log)).enqueued).toBe(2);
+    expect(log.warn).not.toHaveBeenCalled();
+    expect(await h.ledger.getCursor()).toEqual({ id: backlog[51]!.id, receivedAt: backlog[51]!.received_at });
+
+    expect((await pollOnce(h.api, 1001, h.ledger)).enqueued).toBe(1);
+    const queued = new Set((await h.ledger.inStates("queued")).map((i) => i.id));
+    for (const m of [...backlog, arrivedMeanwhile]) expect(queued.has(m.id)).toBe(true);
+    expect(queued.has(old.id)).toBe(false);
+  });
+
+  it("keeps the newest message of a backlog that takes more than two polls", async () => {
     const h = makeHarness();
     h.api.pageSize = 1;
     await pollOnce(h.api, 1001, h.ledger);
-    for (let i = 0; i < 51; i++) h.api.add(makeMessage());
+    const backlog = Array.from({ length: 120 }, () => h.api.add(makeMessage()));
+
+    await pollOnce(h.api, 1001, h.ledger);
+    await pollOnce(h.api, 1001, h.ledger);
+    expect((await h.ledger.getCursor())?.backlog?.newest.id).toBe(backlog[119]!.id);
+
+    expect((await pollOnce(h.api, 1001, h.ledger)).enqueued).toBe(20);
+    expect(await h.ledger.getCursor()).toEqual({ id: backlog[119]!.id, receivedAt: backlog[119]!.received_at });
+    expect(await h.ledger.inStates("queued")).toHaveLength(120);
+  });
+
+  it("repeats a backlog poll whose cursor write was lost without enqueuing twice", async () => {
+    const h = makeHarness();
+    h.api.pageSize = 1;
+    await pollOnce(h.api, 1001, h.ledger);
+    const backlog = Array.from({ length: 120 }, () => h.api.add(makeMessage()));
+    await pollOnce(h.api, 1001, h.ledger);
+    const beforeCrash = await h.ledger.getCursor();
+
+    expect((await pollOnce(h.api, 1001, h.ledger)).enqueued).toBe(50);
+    await h.ledger.setCursor(beforeCrash!);
+    expect((await pollOnce(h.api, 1001, h.ledger)).enqueued).toBe(0);
+    expect((await pollOnce(h.api, 1001, h.ledger)).enqueued).toBe(20);
+    expect((await h.ledger.getCursor())?.id).toBe(backlog[119]!.id);
+  });
+
+  it("reads the inbox again from the top when Mailtrap refuses the saved page position", async () => {
+    const h = makeHarness();
+    h.api.pageSize = 1;
+    await pollOnce(h.api, 1001, h.ledger);
+    const backlog = Array.from({ length: 52 }, () => h.api.add(makeMessage()));
+    await pollOnce(h.api, 1001, h.ledger);
+    vi.spyOn(h.api, "listMessages").mockRejectedValueOnce(Object.assign(new Error("bad cursor"), { statusCode: 400 }));
     const log = { ...silentLogger, warn: vi.fn() };
-    expect((await pollOnce(h.api, 1001, h.ledger, "poll", log)).enqueued).toBe(50);
-    expect(log.warn).toHaveBeenCalledWith(expect.stringContaining("older messages are skipped"), expect.objectContaining({ pages: 50 }));
-    log.warn.mockClear();
-    h.api.add(makeMessage());
-    await pollOnce(h.api, 1001, h.ledger, "poll", log);
-    expect(log.warn).not.toHaveBeenCalled();
+
+    expect((await pollOnce(h.api, 1001, h.ledger, "poll", log)).enqueued).toBe(0);
+    expect(log.warn).toHaveBeenCalledWith(expect.stringContaining("page position was refused"));
+    expect((await pollOnce(h.api, 1001, h.ledger)).enqueued).toBe(2);
+    expect(await h.ledger.getCursor()).toEqual({ id: backlog[51]!.id, receivedAt: backlog[51]!.received_at });
   });
 
   it("does not enqueue an id twice and leaves a cursor behind a crash harmless", async () => {
