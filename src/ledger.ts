@@ -59,10 +59,18 @@ export interface AttachmentNote {
   reason: string;
 }
 
-/** Newest message seen when the cursor last moved. Ids are opaque, so recency is judged by received_at. */
+/**
+ * Newest message seen when the cursor last moved; during a backlog the newest message seen is
+ * `backlog.newest`. Ids are opaque, so recency is judged by received_at.
+ */
 export interface Cursor {
   id: string;
   receivedAt: string;
+  /**
+   * Set while more new mail waits than one poll scans: the page the next poll resumes from, and
+   * the newest message, which becomes the cursor once the poller pages back to the cursor.
+   */
+  backlog?: { lastId: string; newest: { id: string; receivedAt: string } };
 }
 
 export const EPOCH_CURSOR: Cursor = { id: "", receivedAt: "1970-01-01T00:00:00.000Z" };
