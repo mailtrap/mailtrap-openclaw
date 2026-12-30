@@ -67,10 +67,16 @@ export interface Cursor {
   id: string;
   receivedAt: string;
   /**
-   * Set while more new mail waits than one poll scans: the page the next poll resumes from, and
-   * the newest message, which becomes the cursor once the poller pages back to the cursor.
+   * Set while more new mail waits than one poll scans: the newest message read, which becomes the
+   * cursor once every gap is read, and the runs of unread mail, newest first. A gap starts at the
+   * page after `lastId` and ends at `until`.
    */
-  backlog?: { lastId: string; newest: { id: string; receivedAt: string } };
+  backlog?: { newest: SeenMessage; gaps: Array<{ lastId: string; until: SeenMessage }> };
+}
+
+export interface SeenMessage {
+  id: string;
+  receivedAt: string;
 }
 
 export const EPOCH_CURSOR: Cursor = { id: "", receivedAt: "1970-01-01T00:00:00.000Z" };
