@@ -289,7 +289,17 @@ jobs:
           scan=$(jq -r '.version.verification.scanStatus // "unknown"' <<< "$output" 2>/dev/null || echo unknown)
           commit=$(jq -r '.version.verification.sourceCommit // ""' <<< "$output" 2>/dev/null || true)
           if [ "$scan" != "clean" ] || [ "$commit" != "$GITHUB_SHA" ]; then
-            echo "::error::@mailtrap/openclaw@$VERSION on ClawHub has scan status $scan and source commit ${commit:-unknown}; expected clean and $GITHUB_SHA"
+            case "$scan" in
+              suspicious|malicious)
+                echo "::group::ClawHub scanner findings"
+                npx --no-install clawhub package audit @mailtrap/openclaw --version "$VERSION" || true
+                echo "::endgroup::"
+                echo "::error::ClawHub scanned @mailtrap/openclaw@$VERSION as $scan. The scan is stored per version, so a re-run does not change it: fix the findings in the group above and release a new version"
+                ;;
+              *)
+                echo "::error::@mailtrap/openclaw@$VERSION on ClawHub has scan status $scan and source commit ${commit:-unknown}; expected clean and $GITHUB_SHA"
+                ;;
+            esac
             exit 1
           fi
           echo "@mailtrap/openclaw@$VERSION is published and clean"

@@ -59,8 +59,22 @@ export interface AttachmentNote {
   reason: string;
 }
 
-/** Newest message seen when the cursor last moved. Ids are opaque, so recency is judged by received_at. */
+/**
+ * Newest message seen when the cursor last moved; during a backlog the newest message seen is
+ * `backlog.newest`. Ids are opaque, so recency is judged by received_at.
+ */
 export interface Cursor {
+  id: string;
+  receivedAt: string;
+  /**
+   * Set while more new mail waits than one poll scans: the newest message read, which becomes the
+   * cursor once every gap is read, and the runs of unread mail, newest first. A gap starts at the
+   * page after `lastId` and ends at `until`.
+   */
+  backlog?: { newest: SeenMessage; gaps: Array<{ lastId: string; until: SeenMessage }> };
+}
+
+export interface SeenMessage {
   id: string;
   receivedAt: string;
 }
